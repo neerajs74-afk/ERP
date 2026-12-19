@@ -85,13 +85,13 @@ SELECT p.tenant_id, p.bp_id, e.le_id, r.role::bp_role,
 INSERT INTO app_user (user_id, tenant_id, email, display_name) VALUES
  ('30000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','maker@abg.test','Asha Maker'),
  ('30000000-0000-0000-0000-000000000002','a0000000-0000-0000-0000-000000000001','checker@abg.test','Chetan Checker'),
- ('30000000-0000-0000-0000-000000000003','a0000000-0000-0000-0000-000000000001','senior@abg.test','Sunita Senior'),
+ ('30000000-0000-0000-0000-000000000003','a0000000-0000-0000-0000-000000000001','fm@abg.test','Sunita Manager'),
  ('30000000-0000-0000-0000-000000000004','a0000000-0000-0000-0000-000000000001','fc@abg.test','Farhan Controller'),
  ('30000000-0000-0000-0000-000000000005','a0000000-0000-0000-0000-000000000001','admin@abg.test','Arjun Admin');
 INSERT INTO user_le_role SELECT 'a0000000-0000-0000-0000-000000000001', u.user_id, e.le_id, r.role::app_role
   FROM legal_entity e CROSS JOIN (VALUES
    ('30000000-0000-0000-0000-000000000001'::uuid,'accountant'), ('30000000-0000-0000-0000-000000000002','approver'),
-   ('30000000-0000-0000-0000-000000000003','senior_approver'), ('30000000-0000-0000-0000-000000000004','finance_controller'),
+   ('30000000-0000-0000-0000-000000000003','finance_manager'), ('30000000-0000-0000-0000-000000000004','finance_controller'),
    ('30000000-0000-0000-0000-000000000005','super_admin')) r(uid, role)
   JOIN app_user u ON u.user_id = r.uid;
 

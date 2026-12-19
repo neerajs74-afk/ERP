@@ -112,7 +112,7 @@ describe('Ledger Core API', () => {
     await http().post('/api/v1/journals').set(as(U.maker)).send({ leCode: 'XYZL', lines: [] }).expect(400);
   });
 
-  it('sends large journals to a Senior Approver and keeps numbers gap-free', async () => {
+  it('sends large journals to a Finance Manager and keeps numbers gap-free', async () => {
     const d = await http().post('/api/v1/journals').set(as(U.maker)).send({
       leCode: 'XYZL', docDate: '2026-12-08', postingDate: '2026-12-08',
       lines: [
@@ -178,7 +178,7 @@ describe('Session and lookups', () => {
   it('returns me with roles per LE', async () => {
     const me = await http().get('/api/v1/me').set(as(U.senior)).expect(200);
     expect(me.body.tenant_code).toBe('ABG');
-    expect(me.body.roles.find((r: any) => r.le_code === 'XYZL').roles).toEqual(['senior_approver']);
+    expect(me.body.roles.find((r: any) => r.le_code === 'XYZL').roles).toEqual(['finance_manager']);
   });
   it('returns lookups without the OB clearing account', async () => {
     const l = await http().get('/api/v1/lookups?le=XYZL').set(as(U.maker)).expect(200);

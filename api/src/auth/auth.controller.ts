@@ -1,6 +1,7 @@
 import {
-  Body, Controller, ForbiddenException, Get, HttpCode, Param, ParseUUIDPipe, Post, Req, Res, UnauthorizedException, UseGuards,
+  Body, Controller, ForbiddenException, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Req, Res, UnauthorizedException, UseGuards,
 } from '@nestjs/common';
+import { Mailer, setupLinkMail } from '../mail';
 import { z } from 'zod';
 import { AuthGuard, COOKIE, Ctx, authMode, findSession } from '../context';
 import { Db, RequestContext } from '../db';
@@ -135,7 +136,7 @@ export class AuthController {
 @Controller('admin/users')
 @UseGuards(AuthGuard)
 export class AdminUsersController {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db, @Inject('MAILER') private readonly mailer: Mailer | null) {}
 
   /** Users of the tenant with roles and sign-in status (Super Admin only). */
   @Get()
@@ -151,13 +152,32 @@ export class AdminUsersController {
     });
   }
 
+  /**
+   * Issue a one-time setup link. With a mail provider configured the link is
+   * emailed to the user and never returned to the admin; without one, the
+   * admin gets the link to pass on. A failed send rolls the link back.
+   */
   @Post(':id/setup-link')
   async setupLink(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: any) {
-    const purpose = body?.purpose === 'reset' ? 'reset' : 'invite';
+    const purpose: 'invite' | 'reset' = body?.purpose === 'reset' ? 'reset' : 'invite';
+    const hours = purpose === 'reset' ? 2 : 72;
     const token = newToken();
-    await this.db.withContext(ctx, (c) =>
-      c.query('SELECT auth_issue_setup_token($1, $2, $3, $4)', [tokenHash(token), id, purpose, purpose === 'reset' ? 2 : 72]));
-    // Until email delivery exists, the admin passes this link on securely.
-    return { purpose, token, expiresInHours: purpose === 'reset' ? 2 : 72 };
+    return this.db.withContext(ctx, async (c) => {
+      await c.query('SELECT auth_issue_setup_token($1, $2, $3, $4)', [tokenHash(token), id, purpose, hours]);
+      if (!this.mailer) return { purpose, sent: false, token, expiresInHours: hours };
+      const base = process.env.APP_BASE_URL;
+      if (!base) throw new Error('APP_BASE_URL must be set when a mail provider is configured');
+      const info = (await c.query(
+        `SELECT u.email, u.display_name, t.name AS tenant_name,
+                (SELECT display_name FROM app_user WHERE user_id = current_app_user()) AS issued_by
+           FROM app_user u JOIN tenant t ON t.tenant_id = u.tenant_id WHERE u.user_id = $1`, [id])).rows[0];
+      const url = `${base.replace(/\/$/, '')}/#/setup?token=${token}`;
+      await this.mailer.send(setupLinkMail({
+        to: info.email, name: info.display_name, tenantName: info.tenant_name, url, purpose, hours, issuedBy: info.issued_by,
+      }));
+      await c.query(`SELECT write_audit(current_tenant(), 'auth', $1, 'setup_link_emailed', NULL, jsonb_build_object('provider', $2::text, 'purpose', $3::text))`,
+        [id, this.mailer.name, purpose]);
+      return { purpose, sent: true, to: info.email, expiresInHours: hours };
+    });
   }
 }

@@ -16,7 +16,7 @@ const sql = (q: string) => psql(`-d ${DB} -c "${q.replace(/"/g, '\\"')}"`);
 const U = {
   maker: '30000000-0000-0000-0000-000000000001',   // accountant: no second factor
   checker: '30000000-0000-0000-0000-000000000002', // approver: no second factor
-  senior: '30000000-0000-0000-0000-000000000003',  // senior approver: second factor required
+  senior: '30000000-0000-0000-0000-000000000003',  // finance manager: second factor required
   admin: '30000000-0000-0000-0000-000000000005',   // super admin: second factor required
 };
 const tok = (who: string) => `setup-token-for-${who}-0123456789abcdef`;
@@ -99,16 +99,16 @@ describe('Production sign-in', () => {
     await agent.get('/api/v1/me').expect(401);
   });
 
-  it('makes a senior approver enrol an authenticator, then asks for a code each sign-in', async () => {
+  it('makes a finance manager enrol an authenticator, then asks for a code each sign-in', async () => {
     const agent = request.agent(app.getHttpServer());
-    const r = await agent.post('/api/v1/auth/login').send({ email: 'senior@abg.test', password: PW.senior }).expect(200);
+    const r = await agent.post('/api/v1/auth/login').send({ email: 'fm@abg.test', password: PW.senior }).expect(200);
     expect(r.body.next).toBe('enroll');
     const blocked = await agent.get('/api/v1/me').expect(401);
     expect(blocked.body.code).toBe('ERP-AUTH-005');
     expect(blocked.body.next).toBe('enroll');
 
     const e = await agent.post('/api/v1/auth/mfa/enroll').set(H).expect(200);
-    expect(e.body.otpauthUri).toMatch(/^otpauth:\/\/totp\/ERP%3Asenior%40abg\.test\?secret=/);
+    expect(e.body.otpauthUri).toMatch(/^otpauth:\/\/totp\/ERP%3Afm%40abg\.test\?secret=/);
     seniorSecret = e.body.secret;
     expect(sql(`SELECT mfa_secret_enc LIKE 'v1.%' AND mfa_secret_enc NOT LIKE '%${seniorSecret}%' FROM erp.app_user WHERE user_id='${U.senior}'`)).toBe('t');
 
@@ -120,7 +120,7 @@ describe('Production sign-in', () => {
     expect(again.body.code).toBe('ERP-AUTH-010');
 
     const second = request.agent(app.getHttpServer());
-    const r2 = await second.post('/api/v1/auth/login').send({ email: 'senior@abg.test', password: PW.senior }).expect(200);
+    const r2 = await second.post('/api/v1/auth/login').send({ email: 'fm@abg.test', password: PW.senior }).expect(200);
     expect(r2.body.next).toBe('mfa');
     await second.get('/api/v1/me').expect(401);
     await second.post('/api/v1/auth/mfa/verify').set(H).send({ code: totp(seniorSecret) }).expect(200);

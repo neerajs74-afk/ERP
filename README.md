@@ -37,7 +37,8 @@ cd frontend && npm install && npm run dev     # http://localhost:5173, pick a sy
 `AUTH_MODE=session` (the default) is production sign-in:
 
 - Email and password (scrypt hashes, at least 12 characters, not containing the email name).
-- Authenticator-app code (TOTP) required for Super Admin, Finance Controller and Senior Approver, or any user flagged.
+- Authenticator-app code (TOTP) required for Super Admin, Finance Controller and Finance Manager (approves journals above
+  the LE limit), or any user flagged.
   Secrets are encrypted with `MFA_KEY` (32 random bytes, base64) and never written to the audit trail.
 - httpOnly, SameSite=Strict session cookie; 12-hour absolute and 30-minute idle limits (`SESSION_HOURS`,
   `SESSION_IDLE_MINUTES`). State-changing calls must send `X-ERP-Request: 1`.
@@ -49,7 +50,19 @@ cd frontend && npm install && npm run dev     # http://localhost:5173, pick a sy
 `AUTH_MODE=dev` is for local work with the synthetic tenant only: pick a user on the sign-in screen, or send
 `X-Tenant-Id` and `X-User-Id` headers. Never run dev mode against real data.
 
-Single sign-on (Microsoft Entra ID or Google per tenant) can be added on top later.
+Single sign-on (Microsoft Entra ID or Google per tenant) is deferred by decision of 19 Dec 2026.
+
+### Email
+
+| Variable | Meaning |
+| --- | --- |
+| `MAIL_PROVIDER` | `brevo` (current choice), `log` (development: kept in memory and logged), or `none` (default: the admin copies the link) |
+| `BREVO_API_KEY` | Brevo transactional API key (keep it in the host's secret store, never in the repo) |
+| `MAIL_FROM`, `MAIL_FROM_NAME` | Sender address (a domain verified in Brevo) and display name |
+| `APP_BASE_URL` | Public address of the app, used to build setup links |
+
+With a provider configured, invite and reset links are emailed and never shown to the admin. A failed send rolls the
+link back so the admin can retry. Amazon SES is planned as the next provider behind the same interface (`api/src/mail.ts`).
 
 ## API (v1)
 
@@ -82,7 +95,7 @@ Rule violations return HTTP 422 with a code such as `ERP-FI-001` (unbalanced) or
 
 ```bash
 psql -d erp_test -f db/tests/0001_ledger_core_smoke.sql   # 32 database checks
-cd api && npm test                                        # 26 API tests (ledger + sign-in)
+cd api && npm test                                        # 31 API tests (ledger, sign-in, email)
 cd frontend && node e2e/flow.cjs                          # ledger walk-through in Chrome (dev mode)
 cd frontend && node e2e/signin.cjs                        # sign-in walk-through in Chrome (session mode)
 ```

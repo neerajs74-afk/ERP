@@ -145,7 +145,7 @@ CREATE TABLE cost_centre (
 -- 2. Users and roles
 -- =====================================================================
 CREATE TYPE posting_role_group AS ENUM ('operations', 'finance', 'close');
-CREATE TYPE app_role AS ENUM ('viewer', 'accountant', 'approver', 'senior_approver',
+CREATE TYPE app_role AS ENUM ('viewer', 'accountant', 'approver', 'finance_manager',
                               'finance_controller', 'super_admin');
 
 CREATE TABLE app_user (
@@ -677,7 +677,7 @@ DECLARE h journal_header; v_user uuid := current_app_user();
 BEGIN
   SELECT * INTO h FROM journal_header WHERE doc_id = p_doc FOR UPDATE;
   IF h.status NOT IN ('draft', 'rejected') THEN RAISE EXCEPTION 'ERP-WF-001: only a draft can be submitted'; END IF;
-  IF NOT user_has_role(v_user, h.le_id, ARRAY['accountant','approver','senior_approver','finance_controller']::app_role[]) THEN
+  IF NOT user_has_role(v_user, h.le_id, ARRAY['accountant','approver','finance_manager','finance_controller']::app_role[]) THEN
     RAISE EXCEPTION 'ERP-WF-002: user may not post in this LE';
   END IF;
   PERFORM validate_journal(p_doc, CASE WHEN h.doc_type = 'OB' THEN 'close'::posting_role_group ELSE 'finance' END);
@@ -696,10 +696,10 @@ BEGIN
   END IF;
   v_total := journal_total_inr(p_doc);
   IF v_total > le.jv_threshold_inr THEN
-    IF NOT user_has_role(v_user, h.le_id, ARRAY['senior_approver']::app_role[]) THEN
-      RAISE EXCEPTION 'ERP-WF-005: journal of INR % is above threshold; Senior Approver needed', v_total;
+    IF NOT user_has_role(v_user, h.le_id, ARRAY['finance_manager']::app_role[]) THEN
+      RAISE EXCEPTION 'ERP-WF-005: journal of INR % is above threshold; Finance Manager needed', v_total;
     END IF;
-  ELSIF NOT user_has_role(v_user, h.le_id, ARRAY['approver','senior_approver']::app_role[]) THEN
+  ELSIF NOT user_has_role(v_user, h.le_id, ARRAY['approver','finance_manager']::app_role[]) THEN
     RAISE EXCEPTION 'ERP-WF-006: Approver role needed';
   END IF;
   PERFORM validate_journal(p_doc, CASE WHEN h.doc_type = 'OB' THEN 'close'::posting_role_group ELSE 'finance' END);
@@ -727,7 +727,7 @@ BEGIN
   IF h.reversed_by IS NOT NULL THEN RAISE EXCEPTION 'ERP-FI-031: document already reversed'; END IF;
   IF h.doc_type = 'RV' THEN RAISE EXCEPTION 'ERP-FI-032: a reversal cannot be reversed; post a new journal'; END IF;
   IF h.doc_type = 'OB' THEN RAISE EXCEPTION 'ERP-FI-033: opening balances are corrected in the migration period'; END IF;
-  IF NOT user_has_role(v_user, h.le_id, ARRAY['approver','senior_approver','finance_controller']::app_role[]) THEN
+  IF NOT user_has_role(v_user, h.le_id, ARRAY['approver','finance_manager','finance_controller']::app_role[]) THEN
     RAISE EXCEPTION 'ERP-WF-007: reversal needs Approver or above';
   END IF;
 

@@ -154,14 +154,21 @@ export function Users({ ctx }) {
     setError(null); setLink(null)
     try {
       const r = await api(`/admin/users/${u.user_id}/setup-link`, { method: 'POST', body: { purpose } })
-      setLink({ user: u, url: `${window.location.origin}${window.location.pathname}#/setup?token=${r.token}`, hours: r.expiresInHours })
+      setLink(r.sent
+        ? { user: u, sent: true, to: r.to, hours: r.expiresInHours, purpose }
+        : { user: u, url: `${window.location.origin}${window.location.pathname}#/setup?token=${r.token}`, hours: r.expiresInHours, purpose })
     } catch (e) { setError(e) }
   }
   return (
     <section>
       <div className="page-head"><h1>Users <small>{ctx.me.tenant_code} · SU01</small></h1></div>
       <ErrorBox error={error} />
-      {link && (
+      {link?.sent && (
+        <div className="alert ok">
+          {link.purpose === 'reset' ? 'Reset' : 'Invite'} link emailed to <b>{link.to}</b>. It works once and expires in {link.hours} hours.
+        </div>
+      )}
+      {link && !link.sent && (
         <div className="alert ok">
           One-time link for <b>{link.user.display_name}</b>, valid {link.hours} hours. Send it to them privately; it works once.
           <div className="copy-row">

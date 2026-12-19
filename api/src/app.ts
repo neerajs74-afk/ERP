@@ -3,6 +3,7 @@ import { Controller, Get, INestApplication, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { types } from 'pg';
 import { Db } from './db';
+import { mailerFromEnv } from './mail';
 import { ErrorFilter } from './errors';
 import { JournalsController } from './journals.controller';
 import { LedgerController } from './ledger.controller';
@@ -24,7 +25,7 @@ class HealthController {
 
 @Module({
   controllers: [HealthController, AuthController, AdminUsersController, SessionController, DevController, LedgerController, JournalsController],
-  providers: [Db],
+  providers: [Db, { provide: 'MAILER', useFactory: mailerFromEnv }],
 })
 export class AppModule {}
 

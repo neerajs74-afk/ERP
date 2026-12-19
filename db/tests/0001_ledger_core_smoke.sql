@@ -66,12 +66,12 @@ INSERT INTO bp_le_role (tenant_id, bp_id, le_id, role, recon_account, payment_te
 INSERT INTO app_user (user_id, tenant_id, email, display_name) VALUES
  ('30000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','maker@abg.test','Maker'),
  ('30000000-0000-0000-0000-000000000002','a0000000-0000-0000-0000-000000000001','checker@abg.test','Checker'),
- ('30000000-0000-0000-0000-000000000003','a0000000-0000-0000-0000-000000000001','senior@abg.test','Senior'),
+ ('30000000-0000-0000-0000-000000000003','a0000000-0000-0000-0000-000000000001','fm@abg.test','Senior'),
  ('30000000-0000-0000-0000-000000000004','a0000000-0000-0000-0000-000000000001','fc@abg.test','Finance Controller'),
  ('30000000-0000-0000-0000-000000000005','a0000000-0000-0000-0000-000000000001','admin@abg.test','Super Admin');
 INSERT INTO user_le_role SELECT 'a0000000-0000-0000-0000-000000000001', u, 'b0000000-0000-0000-0000-000000000001', r::app_role FROM (VALUES
  ('30000000-0000-0000-0000-000000000001'::uuid,'accountant'), ('30000000-0000-0000-0000-000000000002','approver'),
- ('30000000-0000-0000-0000-000000000003','senior_approver'), ('30000000-0000-0000-0000-000000000004','finance_controller'),
+ ('30000000-0000-0000-0000-000000000003','finance_manager'), ('30000000-0000-0000-0000-000000000004','finance_controller'),
  ('30000000-0000-0000-0000-000000000005','super_admin')) v(u, r);
 
 INSERT INTO exchange_rate (tenant_id, rate_type, from_currency, to_currency, valid_from, rate) VALUES
@@ -113,7 +113,7 @@ CREATE TEMP TABLE docs (k text PRIMARY KEY, id uuid);
 INSERT INTO docs SELECT 'ob1', pg_temp.jv('2026-11-30', '[{"acct":"100100","dc":"D","amt":1000000},{"acct":"999999","dc":"C","amt":1000000}]', 'INR', 'OB');
 INSERT INTO docs SELECT 'ob2', pg_temp.jv('2026-11-30', '[{"acct":"999999","dc":"D","amt":1000000},{"acct":"300100","dc":"C","amt":1000000}]', 'INR', 'OB');
 SELECT submit_journal(id) FROM docs WHERE k IN ('ob1','ob2');
-SELECT pg_temp.as_user('30000000-0000-0000-0000-000000000003');   -- 10 lakh > threshold: Senior Approver
+SELECT pg_temp.as_user('30000000-0000-0000-0000-000000000003');   -- 10 lakh > threshold: Finance Manager
 SELECT approve_journal(id) FROM docs WHERE k IN ('ob1','ob2');
 SELECT pg_temp.check('OB posted with OB numbering', (SELECT string_agg(doc_number, ',' ORDER BY doc_number) FROM journal_header WHERE doc_type='OB') = 'OB/XYZL/2026-27/000001,OB/XYZL/2026-27/000002',
        (SELECT string_agg(doc_number, ',' ORDER BY doc_number) FROM journal_header WHERE doc_type='OB'));
@@ -150,7 +150,7 @@ SELECT pg_temp.expect_error('Closed period refused', format('SELECT erp.submit_j
 INSERT INTO docs SELECT 'big', pg_temp.jv('2026-12-08', '[{"acct":"500100","dc":"D","amt":600000},{"acct":"200100","dc":"C","amt":600000,"bp":"20000000-0000-0000-0000-000000000001","role":"vendor","due":"2027-01-07"}]');
 SELECT submit_journal(id) FROM docs WHERE k='big';
 SELECT pg_temp.as_user('30000000-0000-0000-0000-000000000002');
-SELECT pg_temp.expect_error('Above threshold needs Senior Approver', format('SELECT erp.approve_journal(%L)', (SELECT id FROM docs WHERE k='big')), 'ERP-WF-005');
+SELECT pg_temp.expect_error('Above threshold needs Finance Manager', format('SELECT erp.approve_journal(%L)', (SELECT id FROM docs WHERE k='big')), 'ERP-WF-005');
 SELECT pg_temp.as_user('30000000-0000-0000-0000-000000000003');
 SELECT pg_temp.check('Gap-free after failed approval', approve_journal(id) = 'JV/XYZL/2026-27/000002', 'second JV number') FROM docs WHERE k='big';
 SELECT pg_temp.check('Vendor ledger shows liability', (SELECT running_inr FROM v_bp_ledger WHERE bp_code='V0001') = -600000, 'vendor running balance');

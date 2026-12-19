@@ -63,7 +63,7 @@ const out = (n) => `${SHOTS}/${n}.png`;
   await page.screenshot({ path: out('03-submitted') });
   log('submitted:', await page.locator('h1').innerText());
 
-  // 3. maker enters a large vendor journal (needs Senior Approver)
+  // 3. maker enters a large vendor journal (needs Finance Manager)
   await page.goto(BASE + '/#/journal/new');
   await page.waitForSelector('table.entry');
   await page.locator('.head-form input[type=date]').nth(1).fill('2026-12-08');
@@ -91,10 +91,10 @@ const out = (n) => `${SHOTS}/${n}.png`;
   await page.waitForSelector('text=must approve it');
   log('approve button for checker:', await page.getByRole('button', { name: 'Approve and post' }).count());
   await page.screenshot({ path: out('06-threshold') });
-  log('threshold notice:', await page.locator('.alert', { hasText: 'Senior Approver' }).innerText());
+  log('threshold notice:', await page.locator('.alert', { hasText: 'Finance Manager' }).innerText());
 
   // 5. senior approves via T-code FBV0
-  await signIn('Sunita Senior');
+  await signIn('Sunita Manager');
   await page.locator('.tcode input').fill('fbv0');
   await page.locator('.tcode input').press('Enter');
   await page.waitForSelector('table.grid tbody tr');

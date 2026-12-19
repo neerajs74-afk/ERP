@@ -56,7 +56,7 @@ function totp(b32) {
   await page.waitForSelector('text=Sign in');
   log('signed out');
 
-  // 3. Senior Approver: password, then authenticator enrolment, then app
+  // 3. Finance Manager: password, then authenticator enrolment, then app
   page = await fresh();
   await page.goto(`${BASE}/#/setup?token=ui-setup-token-senior-0123456789`);
   await page.locator('input[autocomplete=new-password]').nth(0).fill(TEST_PW.senior);
@@ -64,7 +64,7 @@ function totp(b32) {
   await page.getByRole('button', { name: 'Set password' }).click();
   await page.waitForSelector('text=Password set');
   await page.goto(`${BASE}/#/journals`);
-  await page.locator('input[type=email]').fill('senior@abg.test');
+  await page.locator('input[type=email]').fill('fm@abg.test');
   await page.locator('input[type=password]').fill(TEST_PW.senior);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.waitForSelector('img[alt^="QR code"]');
@@ -83,7 +83,7 @@ function totp(b32) {
   // 4. Next sign-in asks for the code only
   page = await fresh();
   await page.goto(`${BASE}/#/journals`);
-  await page.locator('input[type=email]').fill('senior@abg.test');
+  await page.locator('input[type=email]').fill('fm@abg.test');
   await page.locator('input[type=password]').fill(TEST_PW.senior);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.waitForSelector('text=Enter your code');

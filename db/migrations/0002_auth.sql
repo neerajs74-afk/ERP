@@ -29,7 +29,7 @@ ALTER TABLE app_user
 CREATE FUNCTION user_needs_mfa(p_user uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT coalesce((SELECT mfa_required FROM app_user WHERE user_id = p_user), false)
       OR EXISTS (SELECT 1 FROM user_le_role WHERE user_id = p_user
-                   AND role IN ('super_admin', 'finance_controller', 'senior_approver')) $$;
+                   AND role IN ('super_admin', 'finance_controller', 'finance_manager')) $$;
 
 CREATE TABLE user_session (
   token_hash    bytea PRIMARY KEY,            -- sha256 of the cookie value; the token itself is never stored

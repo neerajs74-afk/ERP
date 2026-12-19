@@ -246,7 +246,7 @@ export function JournalEntry({ ctx }) {
         <button className="btn" disabled={busy} onClick={() => save(false)}>Save draft</button>
         <button className="btn primary" disabled={busy || !!diff || debit === '0.00'} onClick={() => save(true)}>Save and submit for approval</button>
       </div>
-      <p className="muted small">The journal gets its number only when a checker approves it. Journals above INR {fmtInr(ctx.threshold)} in this LE need a Senior Approver.</p>
+      <p className="muted small">The journal gets its number only when a checker approves it. Journals above INR {fmtInr(ctx.threshold)} in this LE need a Finance Manager.</p>
     </section>
   )
 }
@@ -276,13 +276,13 @@ export function JournalView({ ctx, id }) {
 
   if (!doc) return <div><ErrorBox error={error} /><p className="muted">Loading…</p></div>
   const mine = doc.created_by === ctx.me.user_id
-  const canSubmit = ['draft', 'rejected'].includes(doc.status) && ctx.can('accountant', 'approver', 'senior_approver', 'finance_controller')
+  const canSubmit = ['draft', 'rejected'].includes(doc.status) && ctx.can('accountant', 'approver', 'finance_manager', 'finance_controller')
   const totalInr = Number(sum2(doc.lines.filter((l) => l.dc === 'D').map((l) => l.amount_local)))
   const needsSenior = totalInr > ctx.threshold
   const canApprove = doc.status === 'submitted' && !mine &&
-    (needsSenior ? ctx.can('senior_approver') : ctx.can('approver', 'senior_approver'))
-  const blockedBySize = doc.status === 'submitted' && !mine && needsSenior && ctx.can('approver') && !ctx.can('senior_approver')
-  const canReverse = doc.status === 'posted' && doc.doc_type === 'JV' && !doc.reversed_by && ctx.can('approver', 'senior_approver', 'finance_controller')
+    (needsSenior ? ctx.can('finance_manager') : ctx.can('approver', 'finance_manager'))
+  const blockedBySize = doc.status === 'submitted' && !mine && needsSenior && ctx.can('approver') && !ctx.can('finance_manager')
+  const canReverse = doc.status === 'posted' && doc.doc_type === 'JV' && !doc.reversed_by && ctx.can('approver', 'finance_manager', 'finance_controller')
   const debit = sum2(doc.lines.filter((l) => l.dc === 'D').map((l) => l.amount_doc))
   const credit = sum2(doc.lines.filter((l) => l.dc === 'C').map((l) => l.amount_doc))
 
@@ -368,7 +368,7 @@ export function JournalView({ ctx, id }) {
       {doc.status === 'submitted' && mine && <p className="muted">Waiting for a checker. You cannot approve your own journal.</p>}
       {blockedBySize && (
         <div className="alert">
-          This journal totals INR {fmtInr(totalInr)}, above the {ctx.le} limit of INR {fmtInr(ctx.threshold)}. A Senior Approver must approve it.
+          This journal totals INR {fmtInr(totalInr)}, above the {ctx.le} limit of INR {fmtInr(ctx.threshold)}. A Finance Manager must approve it.
         </div>
       )}
     </section>
@@ -380,7 +380,7 @@ export function Inbox({ ctx }) {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState(null)
   useEffect(() => { api(`/journals?le=${ctx.le}&inbox=1`).then(setRows).catch(setError) }, [ctx.le])
-  const approver = ctx.can('approver', 'senior_approver')
+  const approver = ctx.can('approver', 'finance_manager')
   return (
     <section>
       <div className="page-head"><h1>Approval inbox <small>{ctx.le} · FBV0</small></h1></div>
@@ -394,7 +394,7 @@ export function Inbox({ ctx }) {
               <tr key={r.doc_id} className="click" onClick={() => { window.location.hash = `/journal/${r.doc_id}` }}>
                 <td className="mono">{r.draft_ref}</td><td>{r.doc_type}</td><td>{r.posting_date}</td><td>{r.reference}</td>
                 <td className="clip">{r.header_text}</td><td>{r.created_by_name}</td><td className="num">{fmtInr(r.total_inr)}</td>
-                <td>{Number(r.total_inr) > ctx.threshold ? <span className="badge s-warn">Senior Approver</span> : 'Approver'}</td>
+                <td>{Number(r.total_inr) > ctx.threshold ? <span className="badge s-warn">Finance Manager</span> : 'Approver'}</td>
               </tr>
             ))}
           </tbody>
