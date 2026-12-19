@@ -181,3 +181,8 @@ table.grid.compact td, table.grid.compact th { padding: 5px 8px; }
 .series-form .head-form { grid-template-columns: 1.6fr 1fr 1.4fr 1.2fr 1.4fr 0.7fr; }
 .decide { margin-top: 16px; }
 .h3 .badge, .page-head > .badge { text-transform: none; }
+
+/* org structure */
+section > h2 { font-size: 15px; margin: 22px 0 8px; }
+.grid tr.sel td { background: var(--sel, #eef4ff); }
+.btn.small { padding: 3px 8px; font-size: 12px; }

@@ -32,6 +32,7 @@ beforeAll(async () => {
   psql(`-d ${DB} -f ${root}/db/migrations/0002_auth.sql`);
   psql(`-d ${DB} -f ${root}/db/migrations/0003_permissions_numbering_evidence.sql`);
   psql(`-d ${DB} -f ${root}/db/migrations/0004_gst_series_ob_acceptance.sql`);
+  psql(`-d ${DB} -f ${root}/db/migrations/0005_org_coding_segments_cc_templates.sql`);
   psql(`-d ${DB} -f ${root}/db/seed/0001_synthetic_abg.sql`);
   process.env.DATABASE_URL = `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`;
   process.env.AUTH_MODE = 'dev';

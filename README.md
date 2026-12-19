@@ -27,6 +27,7 @@ psql -d erp -f db/migrations/0001_ledger_core.sql
 psql -d erp -f db/migrations/0002_auth.sql
 psql -d erp -f db/migrations/0003_permissions_numbering_evidence.sql
 psql -d erp -f db/migrations/0004_gst_series_ob_acceptance.sql
+psql -d erp -f db/migrations/0005_org_coding_segments_cc_templates.sql
 psql -d erp -f db/seed/0001_synthetic_abg.sql
 cd api && npm install
 DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev   # or AUTH_MODE=session MFA_KEY=... COOKIE_SECURE=false
@@ -55,6 +56,18 @@ cd frontend && npm install && npm run dev     # http://localhost:5173, pick a sy
   balance can be uploaded for comparison. The user then **accepts** the load (differences or a clearing balance must be
   acknowledged with a note) or **deletes it for reload**. Acceptance posts and closes the migration period; afterwards
   only an OC correction (reason, append-only evidence with SHA-256, second person) changes an opening balance.
+
+## Organisation coding (master-data review, 19 Dec 2026)
+
+- Legal entity **short code** (2 characters); business place **SAP-style code** and **TDS section**; plant **function**
+  (ROF, COF, PPL, PKG, CNF, TRD, ISD).
+- Segments are **unit** or **product** segments. A profit centre has one of each and may belong to one **plant**; a plant
+  profit centre is usable only in that plant's legal entity. Journal lines carry both segments, derived from the profit centre.
+- **Structured codes** (optional, per group): plant = two digits + LE short code (`01XY`), profit centre = plant + unit
+  letter + product letter (`01XYPE`), cost centre = profit centre + department letter + two digits (`01XYPEA01`).
+  Groups without it keep free codes.
+- **Cost centre catalogue**: departments (12 defaults, editable) and templates, copied to a profit centre with the
+  generator (screen OX18, `master.manage`).
 
 ## Sign-in
 
@@ -112,6 +125,10 @@ link back so the admin can retry. Amazon SES is planned as the next provider beh
 | GET | `/api/v1/reports/trial-balance?le=&fy=` | Trial balance, INR and group currency |
 | GET | `/api/v1/reports/bp-ledger?le=&bp=` | Business partner ledger |
 | GET | `/api/v1/audit/verify` | Verify the tenant's audit hash chain |
+| GET | `/api/v1/org/structure` | LEs, business places, plants, segments, profit centres |
+| GET | `/api/v1/org/cost-centres?pc=` | Cost centres, with department |
+| GET / POST | `/api/v1/org/cc-catalogue[/templates]` | Cost centre departments and templates |
+| POST | `/api/v1/org/profit-centres/:code/cost-centres/generate` | Create the catalogue's cost centres for one profit centre |
 
 Rule violations return HTTP 422 with a code such as `ERP-FI-001` (unbalanced) or `ERP-WF-004` (self-approval).
 
@@ -120,6 +137,7 @@ Rule violations return HTTP 422 with a code such as `ERP-FI-001` (unbalanced) or
 ```bash
 psql -d erp_test -f db/tests/0001_ledger_core_smoke.sql   # 33 database checks (fresh DB, migrations only)
 psql -d erp_t3 -f db/tests/0003_controls_smoke.sql        # 44 checks (fresh DB, migrations + seed)
+psql -d erp_t5 -f db/tests/0005_org_coding_smoke.sql      # 24 checks (fresh DB, migrations + seed)
 cd api && npm test                                        # 46 API tests (ledger, sign-in, email, permissions, migration, GST series)
 cd frontend && node e2e/flow.cjs                          # ledger walk-through in Chrome (dev mode)
 cd frontend && node e2e/signin.cjs                        # sign-in walk-through in Chrome (session mode)

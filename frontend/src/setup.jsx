@@ -309,3 +309,142 @@ export function GstSeries({ ctx }) {
     </section>
   )
 }
+
+/* ================================================================== org structure (OX18) */
+export function OrgStructure({ ctx }) {
+  const [data, setData] = useState(null)
+  const [cat, setCat] = useState(null)
+  const [ccs, setCcs] = useState(null)
+  const [pc, setPc] = useState(null)
+  const [error, setError] = useState(null)
+  const [note, setNote] = useState(null)
+  const [tpl, setTpl] = useState({ letter: 'A', num: '', name: '', unitSegments: '' })
+  const canEdit = ctx.can('master.manage')
+  const load = () => Promise.all([api('/org/structure'), api('/org/cc-catalogue')])
+    .then(([s, c]) => { setData(s); setCat(c) }).catch(setError)
+  useEffect(() => { load() }, [])
+  const openPc = (code) => { setPc(code); setCcs(null); api(`/org/cost-centres?pc=${encodeURIComponent(code)}`).then(setCcs).catch(setError) }
+  const generate = async (code) => {
+    setError(null); setNote(null)
+    try {
+      const r = await api(`/org/profit-centres/${encodeURIComponent(code)}/cost-centres/generate`, { method: 'POST', body: {} })
+      setNote(r.created ? `${r.created} cost centre${r.created > 1 ? 's' : ''} created for ${code}.` : `${code} already has every catalogue cost centre.`)
+      await load(); openPc(code)
+    } catch (e) { setError(e) }
+  }
+  const saveTpl = async (e) => {
+    e.preventDefault(); setError(null); setNote(null)
+    const unitSegments = tpl.unitSegments.trim() ? tpl.unitSegments.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : null
+    try {
+      await api('/org/cc-catalogue/templates', { method: 'POST', body: { letter: tpl.letter, num: tpl.num, name: tpl.name, unitSegments } })
+      setNote(`Template ${tpl.letter}${tpl.num} saved.`); setTpl({ ...tpl, num: '', name: '' }); await load()
+    } catch (err) { setError(err) }
+  }
+
+  if (!data || !cat) return <div><ErrorBox error={error} /><p className="muted">Loading…</p></div>
+  const dept = Object.fromEntries(cat.departments.map((d) => [d.letter, d.name]))
+  return (
+    <section>
+      <div className="page-head"><h1>Organisation structure <small>OX18</small></h1></div>
+      <div className="alert">
+        {data.structuredCodes
+          ? <>Structured codes are on: plant = two digits + LE short code, profit centre = plant + unit segment + product segment, cost centre = profit centre + department letter + two digits.</>
+          : <>Free codes: codes are not checked against a pattern. Structured codes (plant + segments) can be switched on for a new group.</>}
+      </div>
+      <ErrorBox error={error} />
+      {note && <div className="alert ok">{note}</div>}
+
+      <h2>Legal entities and business places</h2>
+      <table className="grid">
+        <thead><tr><th>LE</th><th>Short</th><th>Business place</th><th>GSTIN</th><th>State</th><th>SAP code</th><th>TDS section</th></tr></thead>
+        <tbody>
+          {data.businessPlaces.map((b) => {
+            const le = data.legalEntities.find((l) => l.code === b.le)
+            return (
+              <tr key={b.code}>
+                <td>{b.le} <span className="muted small">{le?.name}</span></td>
+                <td className="mono">{le?.short_code || <span className="muted">-</span>}</td>
+                <td>{b.code} <span className="muted small">{b.name}</span></td>
+                <td className="mono">{b.gstin}</td><td>{b.state_code}</td>
+                <td className="mono">{b.sap_code || <span className="muted">-</span>}</td>
+                <td className="mono">{b.tds_section || <span className="muted">-</span>}</td>
+              </tr>)
+          })}
+        </tbody>
+      </table>
+
+      <h2>Plants</h2>
+      <table className="grid">
+        <thead><tr><th>Plant</th><th>Name</th><th>LE</th><th>Business place</th><th>Function</th></tr></thead>
+        <tbody>
+          {data.plants.map((p) => (
+            <tr key={p.code}><td className="mono">{p.code}</td><td>{p.name}</td><td>{p.le}</td><td>{p.business_place}</td>
+              <td>{p.function ? <>{p.function} <span className="muted small">{data.plantFunctions[p.function]}</span></> : <span className="muted">-</span>}</td></tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h2>Segments</h2>
+      <p className="muted small">
+        Unit: {data.segments.filter((s) => s.kind === 'unit').map((s) => `${s.code} ${s.name}`).join(' · ') || '-'}<br />
+        Product: {data.segments.filter((s) => s.kind === 'product').map((s) => `${s.code} ${s.name}`).join(' · ') || 'none yet'}
+      </p>
+
+      <h2>Profit centres</h2>
+      <table className="grid">
+        <thead><tr><th>Profit centre</th><th>Unit</th><th>Product</th><th>Plant</th><th>Legal entities</th><th className="num">Cost centres</th><th></th></tr></thead>
+        <tbody>
+          {data.profitCentres.map((p) => (
+            <tr key={p.code} className={pc === p.code ? 'sel' : ''}>
+              <td><a href="#/org" onClick={(e) => { e.preventDefault(); openPc(p.code) }} className="mono">{p.code}</a> <span className="muted small">{p.name}</span></td>
+              <td>{p.unit_segment}</td><td>{p.product_segment || <span className="muted">-</span>}</td>
+              <td className="mono">{p.plant || <span className="muted">group</span>}</td>
+              <td>{p.legal_entities.join(', ')}</td><td className="num">{p.cost_centres}</td>
+              <td>{canEdit && (p.legal_entities.length === 1
+                ? <button className="btn small" onClick={() => generate(p.code)} disabled={!cat.templates.length}>Create from catalogue</button>
+                : <span className="muted small">used in several LEs</span>)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {pc && (
+        <div className="card">
+          <h3>Cost centres of {pc}</h3>
+          {!ccs ? <p className="muted">Loading…</p> : !ccs.length ? <p className="empty">None yet.</p> : (
+            <table className="grid">
+              <thead><tr><th>Cost centre</th><th>Name</th><th>Department</th><th>LE</th></tr></thead>
+              <tbody>{ccs.map((c) => <tr key={c.code}><td className="mono">{c.code}</td><td>{c.name}</td><td>{c.dept_letter ? `${c.dept_letter} ${c.department}` : <span className="muted">-</span>}</td><td>{c.le}</td></tr>)}</tbody>
+            </table>)}
+        </div>
+      )}
+
+      <h2>Cost centre catalogue</h2>
+      <p className="muted small">Templates are copied to a profit centre with “Create from catalogue”. Leave unit segments empty for a template that applies to every profit centre.</p>
+      <table className="grid">
+        <thead><tr><th>Code</th><th>Department</th><th>Name</th><th>Unit segments</th><th>Status</th></tr></thead>
+        <tbody>
+          {!cat.templates.length && <tr><td colSpan={5} className="empty">No templates yet.</td></tr>}
+          {cat.templates.map((t) => (
+            <tr key={t.letter + t.num}><td className="mono">{t.letter}{t.num}</td><td>{dept[t.letter]}</td><td>{t.name}</td>
+              <td>{t.unit_segments?.join(', ') || <span className="muted">all</span>}</td><td>{t.active ? 'Active' : 'Inactive'}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      {canEdit && (
+        <form className="card head-form" onSubmit={saveTpl}>
+          <label className="field"><span>Department</span>
+            <select value={tpl.letter} onChange={(e) => setTpl({ ...tpl, letter: e.target.value })}>
+              {cat.departments.map((d) => <option key={d.letter} value={d.letter}>{d.letter} · {d.name}</option>)}
+            </select></label>
+          <label className="field"><span>Number</span>
+            <input className="mono" value={tpl.num} maxLength={2} placeholder="01" onChange={(e) => setTpl({ ...tpl, num: e.target.value.replace(/\D/g, '') })} /></label>
+          <label className="field"><span>Name</span>
+            <input value={tpl.name} onChange={(e) => setTpl({ ...tpl, name: e.target.value })} /></label>
+          <label className="field"><span>Unit segments</span>
+            <input value={tpl.unitSegments} placeholder="all" onChange={(e) => setTpl({ ...tpl, unitSegments: e.target.value })} /></label>
+          <button className="btn primary" disabled={tpl.num.length !== 2 || tpl.name.length < 2}>Save template</button>
+        </form>
+      )}
+    </section>
+  )
+}
