@@ -17,6 +17,7 @@ export class ApiError extends Error {
     this.issues = body?.issues;
     this.next = body?.next;
     this.needTenant = body?.needTenant;
+    this.rows = body?.rows;
   }
 }
 

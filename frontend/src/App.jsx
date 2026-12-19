@@ -3,6 +3,7 @@ import { api, loadSession, saveSession, setAuthMode } from './api'
 import { EnrollMfa, Login, SetPassword, Users, VerifyMfa } from './auth'
 import { Inbox, JournalEntry, JournalList, JournalView } from './journals'
 import { BpLedger, Periods, TrialBalance } from './reports'
+import { GstSeries, Migration } from './setup'
 import './styles.css'
 
 // SAP continuity (BRD §2.8.2): T-codes typed in global search open the matching screen.
@@ -18,6 +19,8 @@ export const TCODES = {
   FBL5N: { to: '#/bp?role=customer', label: 'Customer line items' },
   OB52: { to: '#/periods', label: 'Open and close posting periods' },
   SU01: { to: '#/users', label: 'Users and setup links' },
+  LTMC: { to: '#/migration', label: 'Opening balances (migration cockpit)' },
+  FBN1: { to: '#/series', label: 'GST document series' },
 }
 
 const NAV = [
@@ -158,6 +161,8 @@ export default function App() {
   else if (path === '/bp') page = <BpLedger ctx={ctx} role={query.get('role')} />
   else if (path === '/periods') page = <Periods ctx={ctx} />
   else if (path === '/users') page = <Users ctx={ctx} />
+  else if (path === '/migration') page = <Migration ctx={ctx} />
+  else if (path === '/series') page = <GstSeries ctx={ctx} />
   else page = <JournalList ctx={ctx} status={query.get('status')} />
 
   return (
@@ -165,7 +170,10 @@ export default function App() {
       <aside className="side">
         <div className="brand">ERP <span>Ledger Core</span></div>
         <nav>
-          {[...NAV, ...(isUserManager ? [{ to: '#/users', label: 'Users', tcode: 'SU01' }] : [])].map((n) => (
+          {[...NAV,
+            ...(ctx.can('migration.manage', 'report.view') ? [{ to: '#/migration', label: 'Opening balances', tcode: 'LTMC' }] : []),
+            ...(ctx.can('master.manage') ? [{ to: '#/series', label: 'GST series', tcode: 'FBN1' }] : []),
+            ...(isUserManager ? [{ to: '#/users', label: 'Users', tcode: 'SU01' }] : [])].map((n) => (
             <a key={n.to} href={n.to} className={'#' + path === n.to ? 'active' : ''}>
               <span>{n.label}</span><kbd>{n.tcode}</kbd>
             </a>

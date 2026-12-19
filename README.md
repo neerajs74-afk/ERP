@@ -26,6 +26,7 @@ createdb erp
 psql -d erp -f db/migrations/0001_ledger_core.sql
 psql -d erp -f db/migrations/0002_auth.sql
 psql -d erp -f db/migrations/0003_permissions_numbering_evidence.sql
+psql -d erp -f db/migrations/0004_gst_series_ob_acceptance.sql
 psql -d erp -f db/seed/0001_synthetic_abg.sql
 cd api && npm install
 DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev   # or AUTH_MODE=session MFA_KEY=... COOKIE_SECURE=false
@@ -44,11 +45,16 @@ cd frontend && npm install && npm run dev     # http://localhost:5173, pick a sy
 - **Segregation of duties**: conflicting permission pairs are refused (e.g. `user.manage` + `journal.approve`) or saved
   with an audited warning (e.g. `journal.post_direct` + `journal.approve`). Nobody can change their own roles.
 - **Document numbers** are stored as display number, prefix and running serial (`JV/XYZL/2026-27/` + `184`).
-  GST series are held to 16 characters (CGST Rule 46(b)).
+- **GST document series** (FBN1) belong to one GSTIN each. The organisation chooses the format: with separators
+  (`INV/2627/00001`), without (`INV262700001`) or number only. Within one GSTIN and year no prefix may equal or start
+  another, and a number-only series must stand alone, so a number can never repeat. At most 16 characters (CGST Rule
+  46(b)); the full printed number is what GSTR-1 and e-invoices carry. A series that has issued numbers keeps its format.
 - **Currency**: local and group currency are INR to start; foreign-currency documents convert at the periodic rate.
-- **Opening balances** lock only on an exact match with the uploaded legacy trial balance. After the lock they are never
-  changed: an OC correction references the OB document, states a reason, carries evidence files (append-only, SHA-256)
-  and is approved by a second person.
+- **Opening balances** (LTMC): the old system is independent of this platform. CSV uploads (GL balances, open items)
+  are checked row by row and staged with automatic clearing lines and the source file as evidence; a legacy trial
+  balance can be uploaded for comparison. The user then **accepts** the load (differences or a clearing balance must be
+  acknowledged with a note) or **deletes it for reload**. Acceptance posts and closes the migration period; afterwards
+  only an OC correction (reason, append-only evidence with SHA-256, second person) changes an opening balance.
 
 ## Sign-in
 
@@ -112,10 +118,11 @@ Rule violations return HTTP 422 with a code such as `ERP-FI-001` (unbalanced) or
 ## Tests
 
 ```bash
-psql -d erp_test -f db/tests/0001_ledger_core_smoke.sql   # 32 database checks (fresh DB, migrations only)
-psql -d erp_t3 -f db/tests/0003_permissions_evidence_smoke.sql  # 27 checks (fresh DB, migrations + seed)
-cd api && npm test                                        # 38 API tests (ledger, sign-in, email, permissions, migration)
+psql -d erp_test -f db/tests/0001_ledger_core_smoke.sql   # 33 database checks (fresh DB, migrations only)
+psql -d erp_t3 -f db/tests/0003_controls_smoke.sql        # 44 checks (fresh DB, migrations + seed)
+cd api && npm test                                        # 46 API tests (ledger, sign-in, email, permissions, migration, GST series)
 cd frontend && node e2e/flow.cjs                          # ledger walk-through in Chrome (dev mode)
 cd frontend && node e2e/signin.cjs                        # sign-in walk-through in Chrome (session mode)
 cd frontend && node e2e/controls.cjs                      # approval modes, SoD, evidenced OB correction (dev mode)
+cd frontend && node e2e/migration.cjs                     # opening balance cockpit and GST series (dev mode)
 ```

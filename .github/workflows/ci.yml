@@ -25,12 +25,13 @@ jobs:
           psql -h localhost -U postgres -d erp_test -v ON_ERROR_STOP=1 -q -f db/migrations/0001_ledger_core.sql
           psql -h localhost -U postgres -d erp_test -v ON_ERROR_STOP=1 -q -f db/migrations/0002_auth.sql
           psql -h localhost -U postgres -d erp_test -v ON_ERROR_STOP=1 -q -f db/migrations/0003_permissions_numbering_evidence.sql
+          psql -h localhost -U postgres -d erp_test -v ON_ERROR_STOP=1 -q -f db/migrations/0004_gst_series_ob_acceptance.sql
           psql -h localhost -U postgres -d erp_test -q -f db/tests/0001_ledger_core_smoke.sql | tee smoke.txt
           psql -h localhost -U postgres -c "CREATE DATABASE erp_t3"
-          for f in migrations/0001_ledger_core migrations/0002_auth migrations/0003_permissions_numbering_evidence seed/0001_synthetic_abg; do
+          for f in migrations/0001_ledger_core migrations/0002_auth migrations/0003_permissions_numbering_evidence migrations/0004_gst_series_ob_acceptance seed/0001_synthetic_abg; do
             psql -h localhost -U postgres -d erp_t3 -v ON_ERROR_STOP=1 -q -f db/$f.sql > /dev/null
           done
-          psql -h localhost -U postgres -d erp_t3 -q -f db/tests/0003_permissions_evidence_smoke.sql | tee -a smoke.txt
+          psql -h localhost -U postgres -d erp_t3 -q -f db/tests/0003_controls_smoke.sql | tee -a smoke.txt
           grep -q "FAIL" smoke.txt && exit 1 || true
       - uses: actions/setup-node@v4
         with:

@@ -22,7 +22,7 @@ const line = (accountCode: string, dc: 'D' | 'C', amount: number, extra: Record<
 let app: INestApplication;
 beforeAll(async () => {
   psql(`-c "DROP DATABASE IF EXISTS ${DB} WITH (FORCE)" -c "CREATE DATABASE ${DB}"`);
-  for (const f of ['migrations/0001_ledger_core.sql', 'migrations/0002_auth.sql', 'migrations/0003_permissions_numbering_evidence.sql', 'seed/0001_synthetic_abg.sql']) {
+  for (const f of ['migrations/0001_ledger_core.sql', 'migrations/0002_auth.sql', 'migrations/0003_permissions_numbering_evidence.sql', 'migrations/0004_gst_series_ob_acceptance.sql', 'seed/0001_synthetic_abg.sql']) {
     psql(`-d ${DB} -f ${root}/db/${f}`);
   }
   Object.assign(process.env, { DATABASE_URL: `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`, AUTH_MODE: 'dev', MAIL_PROVIDER: 'none' });
@@ -92,26 +92,30 @@ describe('Opening balances: exact match, lock, evidenced correction', () => {
   const http = () => request(app.getHttpServer());
   let obId = '';
 
-  it('loads opening balances and refuses to lock on any difference', async () => {
+  it('stages uploaded opening balances and accepts them on the user\'s guided decision', async () => {
     const ob = await http().post('/api/v1/journals').set(as(U.fc)).send({
       leCode: 'XYZL', docType: 'OB', docDate: '2026-11-30', postingDate: '2026-11-30',
       lines: [line('100100', 'D', 300000), line('300100', 'C', 300000)] }).expect(201);
     obId = ob.body.doc_id;
     await http().post(`/api/v1/journals/${obId}/submit`).set(as(U.fc)).expect(201);
-    await http().post(`/api/v1/journals/${obId}/approve`).set(as(U.checker)).expect(201);
 
     const notNet = await http().post('/api/v1/migration/XYZL/legacy-tb').set(as(U.fc)).send({ rows: [{ accountCode: '100100', balance: 300000 }] }).expect(422);
-    expect(notNet.body.code).toBe('ERP-OB-007');
+    expect(notNet.body.code).toBe('ERP-OB-020');
+    expect(notNet.body.rows[0].message).toMatch(/does not net to zero/);
     await http().post('/api/v1/migration/XYZL/legacy-tb').set(as(U.fc))
       .send({ rows: [{ accountCode: '100100', balance: '300050.00' }, { accountCode: '300100', balance: '-300050.00' }] }).expect(201);
-    const cmp = await http().get('/api/v1/migration/XYZL/compare').set(as(U.fc)).expect(200);
-    expect(cmp.body.differing).toBe(2);
-    const lock = await http().post('/api/v1/migration/XYZL/lock').set(as(U.fc)).expect(422);
-    expect(lock.body.code).toBe('ERP-OB-006');
-    await http().post('/api/v1/migration/XYZL/legacy-tb').set(as(U.fc))
-      .send({ rows: [{ accountCode: '100100', balance: 300000 }, { accountCode: '300100', balance: -300000 }] }).expect(201);
-    await http().post('/api/v1/migration/XYZL/lock').set(as(U.fc)).expect(201);
-    expect((await http().get('/api/v1/migration/XYZL/compare').set(as(U.fc))).body.locked).toBe(true);
+    const st = await http().get('/api/v1/migration/XYZL/status').set(as(U.fc)).expect(200);
+    expect(st.body.differing).toBe(2);
+    expect(st.body.canAccept).toBe(true);
+    expect(st.body.needsAcknowledgement).toBe(true);
+    const noAck = await http().post('/api/v1/migration/XYZL/accept').set(as(U.fc)).send({}).expect(422);
+    expect(noAck.body.code).toBe('ERP-OB-008');
+    const ok = await http().post('/api/v1/migration/XYZL/accept').set(as(U.fc))
+      .send({ acknowledge: true, note: 'Old system had an unreconciled 50 in bank; to be corrected with the statement' }).expect(201);
+    expect(ok.body.documents).toBe(1);
+    const after = await http().get('/api/v1/migration/XYZL/status').set(as(U.fc)).expect(200);
+    expect(after.body.locked).toBe(true);
+    expect(after.body.accepted.by).toBe('Farhan Controller');
   });
 
   it('corrects a locked opening balance only with a reason, evidence and a second person', async () => {

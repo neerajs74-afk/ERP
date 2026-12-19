@@ -27,7 +27,7 @@ const H = { 'x-erp-request': '1' };
 
 beforeAll(async () => {
   psql(`-c "DROP DATABASE IF EXISTS ${DB} WITH (FORCE)" -c "CREATE DATABASE ${DB}"`);
-  for (const f of ['migrations/0001_ledger_core.sql', 'migrations/0002_auth.sql', 'migrations/0003_permissions_numbering_evidence.sql', 'seed/0001_synthetic_abg.sql']) {
+  for (const f of ['migrations/0001_ledger_core.sql', 'migrations/0002_auth.sql', 'migrations/0003_permissions_numbering_evidence.sql', 'migrations/0004_gst_series_ob_acceptance.sql', 'seed/0001_synthetic_abg.sql']) {
     psql(`-d ${DB} -f ${root}/db/${f}`);
   }
   for (const [who, id] of Object.entries(U)) {

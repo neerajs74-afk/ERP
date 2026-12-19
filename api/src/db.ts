@@ -20,6 +20,15 @@ export class Db implements OnModuleDestroy {
     max: Number(process.env.DB_POOL_MAX ?? 10),
   });
 
+  constructor() {
+    // An idle connection dropped by the server (restart, failover, network) must not take the API down;
+    // the pool discards that client and opens a fresh one on the next request.
+    this.pool.on('error', (err) => {
+      // eslint-disable-next-line no-console
+      console.error(`[db] idle connection lost: ${err.message}`);
+    });
+  }
+
   async withContext<T>(ctx: RequestContext, fn: (c: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     try {

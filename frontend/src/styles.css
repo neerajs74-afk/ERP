@@ -163,3 +163,21 @@ table.grid.compact td, table.grid.compact th { padding: 5px 8px; }
 .role-pick small { color: var(--muted); font-size: 11px; line-height: 1.35; }
 .ok-text { color: var(--ok); font-size: 13px; } .bad-text { color: var(--bad); font-size: 13px; }
 .evidence .badge { text-transform: none; }
+
+.upload-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.upload-grid .card { margin-bottom: 12px; }
+.upload input[type=file] { max-width: 220px; }
+.two-col { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; }
+.checks { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.checks li { display: flex; gap: 8px; align-items: baseline; }
+.checks .mark { width: 18px; text-align: center; font-weight: 700; }
+.checks .ok .mark { color: var(--ok); } .checks .warn .mark { color: var(--warn); } .checks .block .mark { color: var(--bad); }
+.grid tr.diff td { background: #fff8ec; }
+.h3.spaced { margin-top: 20px; }
+.decide textarea { font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); width: 100%; }
+.ack { display: flex; gap: 8px; align-items: center; }
+.errors { margin-top: 8px; background: #fff; }
+.preview { display: flex; gap: 18px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
+.series-form .head-form { grid-template-columns: 1.6fr 1fr 1.4fr 1.2fr 1.4fr 0.7fr; }
+.decide { margin-top: 16px; }
+.h3 .badge, .page-head > .badge { text-transform: none; }

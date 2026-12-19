@@ -19,7 +19,7 @@ export class ErrorFilter implements ExceptionFilter {
     }
     const msg: string = err?.message ?? 'Unexpected error';
     const m = /^(ERP-[A-Z]+-\d{3}): (.*)$/s.exec(msg);
-    if (m) return res.status(422).json({ code: m[1], message: m[2] });
+    if (m) return res.status(422).json({ code: m[1], message: m[2], ...(err.rowErrors ? { rows: err.rowErrors } : {}) });
     if (err?.code === '42501' || /row-level security/.test(msg)) {
       return res.status(403).json({ code: 'ERP-SEC-001', message: 'Not permitted' });
     }

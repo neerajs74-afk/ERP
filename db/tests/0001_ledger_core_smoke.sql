@@ -107,18 +107,18 @@ BEGIN
 END $$;
 
 -- ------------------------------------------------------------------ tests
--- OB: migration period, maker-checker, then lock
+-- OB: migration period, staged load accepted by the user
 SELECT pg_temp.as_user('30000000-0000-0000-0000-000000000004');
 CREATE TEMP TABLE docs (k text PRIMARY KEY, id uuid);
 INSERT INTO docs SELECT 'ob1', pg_temp.jv('2026-11-30', '[{"acct":"100100","dc":"D","amt":1000000},{"acct":"999999","dc":"C","amt":1000000}]', 'INR', 'OB');
 INSERT INTO docs SELECT 'ob2', pg_temp.jv('2026-11-30', '[{"acct":"999999","dc":"D","amt":1000000},{"acct":"300100","dc":"C","amt":1000000}]', 'INR', 'OB');
 SELECT submit_journal(id) FROM docs WHERE k IN ('ob1','ob2');
-SELECT pg_temp.as_user('30000000-0000-0000-0000-000000000003');   -- 10 lakh > threshold: Finance Manager
-SELECT approve_journal(id) FROM docs WHERE k IN ('ob1','ob2');
+-- staged; the user accepts the whole load (no legacy TB here, so acknowledgement and a note are needed)
+SELECT pg_temp.check('OB load accepted as a whole',
+  accept_migration('b0000000-0000-0000-0000-000000000001', true, 'Smoke test load without a legacy trial balance') = 2, 'accepted');
 SELECT pg_temp.check('OB posted with OB numbering', (SELECT string_agg(doc_number, ',' ORDER BY doc_number) FROM journal_header WHERE doc_type='OB') = 'OB/XYZL/2026-27/000001,OB/XYZL/2026-27/000002',
        (SELECT string_agg(doc_number, ',' ORDER BY doc_number) FROM journal_header WHERE doc_type='OB'));
 SELECT pg_temp.check('OB clearing nets to zero', (SELECT balance_inr FROM v_trial_balance WHERE account_code='999999') = 0, 'OB clearing balance');
-UPDATE legal_entity SET migration_locked = true WHERE code = 'XYZL';
 SELECT pg_temp.as_user('30000000-0000-0000-0000-000000000004');
 INSERT INTO docs SELECT 'ob3', pg_temp.jv('2026-11-30', '[{"acct":"100100","dc":"D","amt":5},{"acct":"999999","dc":"C","amt":5}]', 'INR', 'OB');
 SELECT pg_temp.expect_error('OB refused after lock', format('SELECT erp.submit_journal(%L)', (SELECT id FROM docs WHERE k='ob3')), 'ERP-OB-001');

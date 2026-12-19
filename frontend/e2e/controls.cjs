@@ -1,5 +1,5 @@
 // Browser walk-through: approval modes, roles with SoD checks, evidenced opening-balance correction (dev mode).
-// Needs: fresh database (migrations 0001-0003 + seed), API on :3000 with AUTH_MODE=dev, `vite preview` on :4173.
+// Needs: fresh database (migrations 0001-0004 + seed), API on :3000 with AUTH_MODE=dev, `vite preview` on :4173.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const BASE = process.env.BASE_URL || 'http://localhost:4173';
@@ -70,17 +70,16 @@ const U = { maker: '30000000-0000-0000-0000-000000000001', checker: '30000000-00
   log('posted directly:', (await page.locator('h1').innerText()).replace(/\n/g, ' '), '|', await page.locator('.facts', { hasText: 'Prefix' }).locator('div', { hasText: 'Prefix' }).innerText().catch(() => ''));
   await page.screenshot({ path: out('c2-direct-posted') });
 
-  // 3. Opening balances via API (upload screens are ERP-11), lock on exact match
+  // 3. Opening balances via API (the cockpit has its own walk-through), accepted
   const req = page.context().request;
   let r = await req.post(`${BASE}/api/v1/journals`, { ...apiAs(U.fc), data: { leCode: 'XYZL', docType: 'OB', docDate: '2026-11-30', postingDate: '2026-11-30',
     lines: [{ accountCode: '100100', dc: 'D', amount: 320000, businessPlaceCode: 'XYZ-UP', profitCentreCode: 'AC' },
             { accountCode: '300100', dc: 'C', amount: 320000, businessPlaceCode: 'XYZ-UP', profitCentreCode: 'AC' }] } });
   const ob = await r.json();
   await req.post(`${BASE}/api/v1/journals/${ob.doc_id}/submit`, apiAs(U.fc));
-  await req.post(`${BASE}/api/v1/journals/${ob.doc_id}/approve`, apiAs(U.checker));
   await req.post(`${BASE}/api/v1/migration/XYZL/legacy-tb`, { ...apiAs(U.fc), data: { rows: [{ accountCode: '100100', balance: 320000 }, { accountCode: '300100', balance: -320000 }] } });
-  r = await req.post(`${BASE}/api/v1/migration/XYZL/lock`, apiAs(U.fc));
-  log('lock on exact match:', r.status());
+  r = await req.post(`${BASE}/api/v1/migration/XYZL/accept`, { ...apiAs(U.fc), data: {} });
+  log('load accepted:', r.status());
 
   // 4. FC raises an evidenced correction from the OB document
   await signIn('Farhan Controller');

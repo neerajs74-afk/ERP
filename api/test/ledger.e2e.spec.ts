@@ -31,6 +31,7 @@ beforeAll(async () => {
   psql(`-d ${DB} -f ${root}/db/migrations/0001_ledger_core.sql`);
   psql(`-d ${DB} -f ${root}/db/migrations/0002_auth.sql`);
   psql(`-d ${DB} -f ${root}/db/migrations/0003_permissions_numbering_evidence.sql`);
+  psql(`-d ${DB} -f ${root}/db/migrations/0004_gst_series_ob_acceptance.sql`);
   psql(`-d ${DB} -f ${root}/db/seed/0001_synthetic_abg.sql`);
   process.env.DATABASE_URL = `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`;
   process.env.AUTH_MODE = 'dev';
@@ -67,8 +68,12 @@ describe('Ledger Core API', () => {
     }).expect(201);
     expect(ob.body.status).toBe('draft');
     expect(ob.body.doc_number).toBeNull();
-    await http().post(`/api/v1/journals/${ob.body.doc_id}/submit`).set(as(U.fc)).expect(201);
-    const posted = await http().post(`/api/v1/journals/${ob.body.doc_id}/approve`).set(as(U.checker)).expect(201);
+    const staged = await http().post(`/api/v1/journals/${ob.body.doc_id}/submit`).set(as(U.fc)).expect(201);
+    expect(staged.body.status).toBe('submitted');
+    const one = await http().post(`/api/v1/journals/${ob.body.doc_id}/approve`).set(as(U.checker)).expect(422);
+    expect(one.body.code).toBe('ERP-OB-010');
+    await http().post('/api/v1/migration/XYZL/accept').set(as(U.fc)).send({ acknowledge: true, note: 'Test load without a legacy trial balance' }).expect(201);
+    const posted = await http().get(`/api/v1/journals/${ob.body.doc_id}`).set(as(U.fc)).expect(200);
     expect(posted.body.doc_number).toBe('OB/XYZL/2026-27/000001');
     expect(posted.body.period).toBe(0);
   });

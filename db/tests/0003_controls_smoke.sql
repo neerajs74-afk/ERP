@@ -53,29 +53,42 @@ SELECT pg_temp.check('SoD warning recorded for post_direct + approve',
   EXISTS (SELECT 1 FROM audit_event WHERE action = 'sod_warning' AND record_key = :CHECKER), 'sod_warning in audit');
 DELETE FROM user_le_role WHERE user_id = :CHECKER AND role = 'accountant_direct';
 
--- ---------------------------------------------------------------- opening balances: exact match, then lock
+-- ---------------------------------------------------------------- opening balances: staged, then accept or delete
 SELECT pg_temp.as_user(:FC);
 INSERT INTO docs SELECT 'ob', pg_temp.jv('2026-11-30', '[{"acct":"100100","dc":"D","amt":250000},{"acct":"999999","dc":"C","amt":250000}]', 'OB');
 INSERT INTO docs SELECT 'ob2', pg_temp.jv('2026-11-30', '[{"acct":"999999","dc":"D","amt":250000},{"acct":"300100","dc":"C","amt":250000}]', 'OB');
 SELECT submit_journal(id) FROM docs WHERE k IN ('ob', 'ob2');
+SELECT pg_temp.check('Submitted OB documents wait as a staged load',
+  (SELECT staged = 2 AND drafts = 0 AND clearing_inr = 0 FROM migration_status(:LE::uuid)), 'staged');
 SELECT pg_temp.as_user(:CHECKER);
-SELECT approve_journal(id) FROM docs WHERE k IN ('ob', 'ob2');
+SELECT pg_temp.expect_error('OB documents are not approved one by one', format('SELECT erp.approve_journal(%L)', (SELECT id FROM docs WHERE k='ob')), 'ERP-OB-010');
 SELECT pg_temp.as_user(:FC);
 INSERT INTO docs SELECT 'oc_early', pg_temp.jv('2026-12-02', '[{"acct":"100100","dc":"D","amt":100},{"acct":"300100","dc":"C","amt":100}]', 'OC', 'Bank balance short by 100 per statement', (SELECT id FROM docs WHERE k='ob'));
-SELECT pg_temp.expect_error('Correction refused before the lock', format('SELECT erp.submit_journal(%L)', (SELECT id FROM docs WHERE k='oc_early')), 'ERP-OC-001');
+SELECT pg_temp.expect_error('Correction refused before acceptance', format('SELECT erp.submit_journal(%L)', (SELECT id FROM docs WHERE k='oc_early')), 'ERP-OC-001');
 SELECT discard_journal(id) FROM docs WHERE k = 'oc_early';
-SELECT pg_temp.expect_error('Lock needs the legacy trial balance', format('SELECT erp.lock_migration(%L)', :LE), 'ERP-OB-003');
+SELECT pg_temp.expect_error('Acceptance without a legacy TB needs acknowledgement', format('SELECT erp.accept_migration(%L)', :LE), 'ERP-OB-008');
 INSERT INTO legacy_tb (tenant_id, le_id, account_code, balance_inr, uploaded_by) VALUES
   (current_tenant(), :LE, '100100', 250100.00, :FC), (current_tenant(), :LE, '300100', -250100.00, :FC);
-SELECT pg_temp.expect_error('Lock refused on a 100-rupee difference', format('SELECT erp.lock_migration(%L)', :LE), 'ERP-OB-006');
-SELECT pg_temp.check('Comparison shows the difference per account',
+SELECT pg_temp.check('Comparison guides with the difference per account',
   (SELECT string_agg(account_code || '=' || difference, ',' ORDER BY account_code) FROM migration_compare(:LE::uuid)) = '100100=-100.00,300100=100.00',
   (SELECT string_agg(account_code || '=' || difference, ',' ORDER BY account_code) FROM migration_compare(:LE::uuid)));
-UPDATE legacy_tb SET balance_inr = CASE account_code WHEN '100100' THEN 250000 ELSE -250000 END WHERE le_id = :LE;
-SELECT lock_migration(:LE);
-SELECT pg_temp.check('Locked on exact match; migration period closed',
-  (SELECT migration_locked FROM legal_entity WHERE le_id = :LE) AND NOT EXISTS (SELECT 1 FROM period_status WHERE le_id = :LE AND period = 0 AND is_open), 'locked');
-SELECT pg_temp.check('Lock recorded with the comparison', EXISTS (SELECT 1 FROM audit_event WHERE action = 'migration_locked'), 'audit');
+SELECT pg_temp.expect_error('Differences need an acknowledgement with a note', format('SELECT erp.accept_migration(%L, true, %L)', :LE, 'ok'), 'ERP-OB-008');
+SELECT pg_temp.check('Delete for reload discards the staged load', reset_migration(:LE, 'Wrong file exported from the old system') = 2, 'deleted 2');
+SELECT pg_temp.check('Nothing staged and no legacy TB after delete', (SELECT staged = 0 AND legacy_rows = 0 FROM migration_status(:LE::uuid)), 'empty');
+SELECT pg_temp.check('Delete for reload is in the audit trail', EXISTS (SELECT 1 FROM audit_event WHERE action = 'migration_deleted_for_reload'), 'audit');
+-- reload and accept
+UPDATE docs SET id = pg_temp.jv('2026-11-30', '[{"acct":"100100","dc":"D","amt":250000},{"acct":"999999","dc":"C","amt":250000}]', 'OB') WHERE k = 'ob';
+UPDATE docs SET id = pg_temp.jv('2026-11-30', '[{"acct":"999999","dc":"D","amt":250000},{"acct":"300100","dc":"C","amt":250000}]', 'OB') WHERE k = 'ob2';
+SELECT submit_journal(id) FROM docs WHERE k IN ('ob', 'ob2');
+INSERT INTO legacy_tb (tenant_id, le_id, account_code, balance_inr, uploaded_by) VALUES
+  (current_tenant(), :LE, '100100', 250000, :FC), (current_tenant(), :LE, '300100', -250000, :FC);
+SELECT pg_temp.check('Clean load accepted without acknowledgement', accept_migration(:LE) = 2, 'accepted');
+SELECT pg_temp.check('Accepted: posted, locked, migration period closed',
+  (SELECT migration_locked FROM legal_entity WHERE le_id = :LE)
+  AND NOT EXISTS (SELECT 1 FROM period_status WHERE le_id = :LE AND period = 0 AND is_open)
+  AND (SELECT count(*) = 2 FROM journal_header WHERE doc_type = 'OB' AND status = 'posted'), 'locked');
+SELECT pg_temp.check('Acceptance recorded with the comparison', EXISTS (SELECT 1 FROM audit_event WHERE action = 'migration_accepted'), 'audit');
+SELECT pg_temp.expect_error('Accepted load cannot be deleted', format('SELECT erp.reset_migration(%L, %L)', :LE, 'try again'), 'ERP-OB-001');
 
 -- ---------------------------------------------------------------- evidenced correction after the lock
 INSERT INTO docs SELECT 'oc', pg_temp.jv('2026-12-02', '[{"acct":"100100","dc":"D","amt":100},{"acct":"300100","dc":"C","amt":100}]', 'OC', 'short', (SELECT id FROM docs WHERE k='ob'));
@@ -132,6 +145,39 @@ SELECT pg_temp.expect_error('Only the maker discards', format('SELECT erp.discar
 SELECT pg_temp.as_user(:MAKER);
 SELECT discard_journal(id) FROM docs WHERE k='scrap';
 SELECT pg_temp.check('Discarded, not deleted', (SELECT status FROM journal_header WHERE doc_id=(SELECT id FROM docs WHERE k='scrap')) = 'discarded', 'status');
+
+-- ---------------------------------------------------------------- GST series per GSTIN, format chosen by the organisation
+\set UP '''c0000000-0000-0000-0000-000000000001'''
+\set KA '''c0000000-0000-0000-0000-000000000003'''
+\set GJ '''c0000000-0000-0000-0000-000000000002'''
+\set UVW '''b0000000-0000-0000-0000-000000000002'''
+INSERT INTO gst_series (tenant_id, le_id, bplace_id, fiscal_year, doc_kind, prefix, seq_width, created_by)
+VALUES (current_tenant(), :LE, :UP, 2026, 'INV', 'INV/2627/', 5, :FC), (current_tenant(), :LE, :UP, 2026, 'CRN', 'CN/2627/', 5, :FC);
+SELECT pg_temp.check('Slash-separated series per GSTIN', (SELECT count(*) = 2 FROM gst_series WHERE bplace_id = :UP), 'two series');
+SELECT pg_temp.expect_error('Overlapping prefixes of one GSTIN refused',
+  format('INSERT INTO erp.gst_series (tenant_id, le_id, bplace_id, fiscal_year, doc_kind, prefix, seq_width, created_by) VALUES (erp.current_tenant(), %L, %L, 2026, ''DBN'', ''INV/2627/1'', 4, %L)', :LE, :UP, :FC), 'ERP-NUM-005');
+SELECT pg_temp.expect_error('Number-only series must stand alone',
+  format('INSERT INTO erp.gst_series (tenant_id, le_id, bplace_id, fiscal_year, doc_kind, prefix, seq_width, created_by) VALUES (erp.current_tenant(), %L, %L, 2026, ''BOS'', '''', 8, %L)', :LE, :UP, :FC), 'ERP-NUM-004');
+INSERT INTO gst_series (tenant_id, le_id, bplace_id, fiscal_year, doc_kind, prefix, seq_width, created_by)
+VALUES (current_tenant(), :LE, :KA, 2026, 'INV', '', 6, :FC);
+SELECT pg_temp.check('Another GSTIN keeps its own series (number only)', (SELECT count(*) = 1 FROM gst_series WHERE bplace_id = :KA), 'KA number-only');
+SELECT pg_temp.expect_error('More than 16 characters refused',
+  format('INSERT INTO erp.gst_series (tenant_id, le_id, bplace_id, fiscal_year, doc_kind, prefix, seq_width, created_by) VALUES (erp.current_tenant(), %L, %L, 2027, ''INV'', ''INVOICE/2027-28/'', 1, %L)', :LE, :UP, :FC), 'check constraint');
+SELECT pg_temp.expect_error('Only letters, digits, / and - allowed',
+  format('INSERT INTO erp.gst_series (tenant_id, le_id, bplace_id, fiscal_year, doc_kind, prefix, seq_width, created_by) VALUES (erp.current_tenant(), %L, %L, 2027, ''INV'', ''INV 27'', 5, %L)', :LE, :UP, :FC), 'check constraint');
+SELECT pg_temp.check('Numbers issue gap-free with prefix and serial',
+  (SELECT doc_number FROM next_gst_number((SELECT series_id FROM gst_series WHERE bplace_id = :UP AND doc_kind = 'INV'))) = 'INV/2627/00001'
+  AND (SELECT doc_number || '|' || doc_prefix || '|' || doc_seq FROM next_gst_number((SELECT series_id FROM gst_series WHERE bplace_id = :UP AND doc_kind = 'INV'))) = 'INV/2627/00002|INV/2627/|2',
+  'INV/2627/00001, 00002');
+SELECT pg_temp.expect_error('Format frozen once numbers are issued',
+  format('UPDATE erp.gst_series SET prefix = ''IN/2627/'' WHERE bplace_id = %L AND doc_kind = ''INV''', :UP), 'ERP-NUM-006');
+INSERT INTO gst_series (tenant_id, le_id, bplace_id, fiscal_year, doc_kind, prefix, seq_width, created_by)
+VALUES (current_tenant(), :UVW, :GJ, 2026, 'INV', 'INV2627', 5, :FC), (current_tenant(), :UVW, :GJ, 2026, 'DLC', 'D', 1, :FC);
+SELECT pg_temp.check('Series without separators', (SELECT doc_number FROM next_gst_number((SELECT series_id FROM gst_series WHERE bplace_id = :GJ AND doc_kind = 'INV'))) = 'INV262700001', 'INV262700001');
+UPDATE gst_series SET next_value = 9 WHERE bplace_id = :GJ AND doc_kind = 'DLC';
+SELECT next_gst_number(series_id) FROM gst_series WHERE bplace_id = :GJ AND doc_kind = 'DLC';
+SELECT pg_temp.expect_error('Exhausted series refuses further numbers',
+  format('SELECT erp.next_gst_number(%L)', (SELECT series_id FROM gst_series WHERE bplace_id = :GJ AND doc_kind = 'DLC')), 'ERP-NUM-003');
 
 SELECT pg_temp.check('Audit chain intact', verify_audit_chain(current_tenant()) IS NULL, (SELECT count(*) || ' events' FROM audit_event));
 
