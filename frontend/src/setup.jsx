@@ -347,9 +347,8 @@ export function OrgStructure({ ctx }) {
     <section>
       <div className="page-head"><h1>Organisation structure <small>OX18</small></h1></div>
       <div className="alert">
-        {data.structuredCodes
-          ? <>Structured codes are on: plant = two digits + LE short code, profit centre = plant + unit segment + product segment, cost centre = profit centre + department letter + two digits.</>
-          : <>Free codes: codes are not checked against a pattern. Structured codes (plant + segments) can be switched on for a new group.</>}
+        Structured codes: plant = two digits + LE short code, profit centre = plant + unit segment + product segment,
+        cost centre = profit centre + department letter + two digits.
       </div>
       <ErrorBox error={error} />
       {note && <div className="alert ok">{note}</div>}
@@ -443,6 +442,135 @@ export function OrgStructure({ ctx }) {
           <label className="field"><span>Unit segments</span>
             <input value={tpl.unitSegments} placeholder="all" onChange={(e) => setTpl({ ...tpl, unitSegments: e.target.value })} /></label>
           <button className="btn primary" disabled={tpl.num.length !== 2 || tpl.name.length < 2}>Save template</button>
+        </form>
+      )}
+    </section>
+  )
+}
+
+/* ================================================================== material groups (OMSF) */
+export function MaterialGroups({ ctx }) {
+  const [scheme, setScheme] = useState(null)
+  const [groups, setGroups] = useState(null)
+  const [error, setError] = useState(null)
+  const [note, setNote] = useState(null)
+  const [code, setCode] = useState('')
+  const [name, setName] = useState('')
+  const [decoded, setDecoded] = useState(null)
+  const [val, setVal] = useState({ position: 1, code: '', name: '' })
+  const canEdit = ctx.can('master.manage')
+  const load = () => Promise.all([api('/materials/code-schemes/MATGRP'), api('/materials/groups')])
+    .then(([s, g]) => { setScheme(s); setGroups(g) }).catch(setError)
+  useEffect(() => { load() }, [])
+  const width = scheme ? scheme.dimensions.length * 2 : 8
+
+  useEffect(() => {
+    setDecoded(null)
+    if (code.length !== width) return
+    const t = setTimeout(() => api(`/materials/code-schemes/MATGRP/decode?code=${code}`)
+      .then((d) => setDecoded({ ok: true, pairs: d })).catch((e) => setDecoded({ ok: false, error: e })), 250)
+    return () => clearTimeout(t)
+  }, [code, width])
+
+  const saveGroup = async (e) => {
+    e.preventDefault(); setError(null); setNote(null)
+    try { const g = await api('/materials/groups', { method: 'POST', body: { code, name: name || undefined } }); setNote(`Material group ${g.code} created.`); setCode(''); setName(''); await load() }
+    catch (err) { setError(err) }
+  }
+  const saveValue = async (e) => {
+    e.preventDefault(); setError(null); setNote(null)
+    try { await api('/materials/code-schemes/MATGRP/values', { method: 'POST', body: { position: Number(val.position), code: val.code, name: val.name } }); setNote(`Code ${val.code} added.`); setVal({ ...val, code: '', name: '' }); await load() }
+    catch (err) { setError(err) }
+  }
+  const toggleValue = async (v) => {
+    try { await api(`/materials/code-schemes/MATGRP/values/${v.code}`, { method: 'PUT', body: { active: !v.active } }); await load() } catch (e) { setError(e) }
+  }
+  const pairClass = (pos) => (pos % 2 === 1 ? 'numeric' : 'letter')
+  const cleanPair = (pos, v) => (pairClass(pos) === 'numeric' ? v.replace(/\D/g, '') : v.toUpperCase().replace(/[^A-Z]/g, '')).slice(0, 2)
+
+  if (!scheme || !groups) return <div><ErrorBox error={error} /><p className="muted">Loading…</p></div>
+  return (
+    <section>
+      <div className="page-head"><h1>Material groups <small>OMSF</small></h1></div>
+      <div className="alert">
+        A material group code is {scheme.dimensions.length} pairs: {scheme.dimensions.map((d) => d.name.toLowerCase()).join(', ')}.
+        Odd pairs are numeric (00-99), even pairs letters (AA-ZZ). Each pair belongs to one table only, so a pair such as
+        “{scheme.dimensions[1]?.values[0]?.code || 'AB'}” always means the same thing wherever it appears.
+      </div>
+      <ErrorBox error={error} />
+      {note && <div className="alert ok">{note}</div>}
+
+      {canEdit && (
+        <form className="card mg-form" onSubmit={saveGroup}>
+          <div className="head-form">
+            <label className="field"><span>Code</span>
+              <input className="mono" value={code} maxLength={width} placeholder={'01AB52AA'.slice(0, width)}
+                     onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, ''))} /></label>
+            <label className="field grow"><span>Name (optional)</span>
+              <input value={name} placeholder={decoded?.ok ? decoded.pairs.map((p) => p.pair_name).join(' / ') : 'built from the pairs'} onChange={(e) => setName(e.target.value)} /></label>
+            <button className="btn primary" disabled={!decoded?.ok}>Create group</button>
+          </div>
+          <div className="pairs">
+            {scheme.dimensions.map((d, i) => {
+              const pair = code.slice(i * 2, i * 2 + 2)
+              const hit = decoded?.ok ? decoded.pairs[i] : null
+              return (
+                <div key={d.position} className={`pair ${hit ? 'ok' : pair.length === 2 && decoded && !decoded.ok ? 'bad' : ''}`}>
+                  <b className="mono">{pair.padEnd(2, '·')}</b><span>{d.name}</span><span className="muted small">{hit ? hit.pair_name : d.char_class}</span>
+                </div>)
+            })}
+          </div>
+          {decoded && !decoded.ok && <p className="bad-text small"><code>{decoded.error.code}</code> {decoded.error.message}</p>}
+        </form>
+      )}
+
+      <h2>Material groups</h2>
+      <table className="grid">
+        <thead><tr><th>Code</th><th>Name</th>{scheme.dimensions.map((d) => <th key={d.position}>{d.name}</th>)}</tr></thead>
+        <tbody>
+          {groups.map((g) => (
+            <tr key={g.code}><td className="mono">{g.code}</td><td>{g.name}</td>
+              {scheme.dimensions.map((d, i) => {
+                const p = g.code.slice(i * 2, i * 2 + 2)
+                return <td key={d.position}><span className="mono">{p}</span> <span className="muted small">{d.values.find((v) => v.code === p)?.name}</span></td>
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h2>Pair tables</h2>
+      <div className="pair-tables">
+        {scheme.dimensions.map((d) => (
+          <div key={d.position} className="card">
+            <h3>{d.position}. {d.name} <span className="muted small">{d.char_class}</span></h3>
+            <table className="grid">
+              <tbody>
+                {!d.values.length && <tr><td className="empty">No codes yet.</td></tr>}
+                {d.values.map((v) => (
+                  <tr key={v.code} className={v.active ? '' : 'tint'}>
+                    <td className="mono">{v.code}</td><td>{v.name}</td>
+                    <td className="c">{canEdit
+                      ? <button className="link small" onClick={() => toggleValue(v)}>{v.active ? 'Deactivate' : 'Activate'}</button>
+                      : !v.active && <span className="muted small">inactive</span>}</td>
+                  </tr>))}
+              </tbody>
+            </table>
+          </div>
+        ))}
+      </div>
+      {canEdit && (
+        <form className="card head-form" onSubmit={saveValue}>
+          <label className="field"><span>Table</span>
+            <select value={val.position} onChange={(e) => setVal({ position: Number(e.target.value), code: '', name: val.name })}>
+              {scheme.dimensions.map((d) => <option key={d.position} value={d.position}>{d.position}. {d.name}</option>)}
+            </select></label>
+          <label className="field"><span>Code</span>
+            <input className="mono" value={val.code} placeholder={pairClass(val.position) === 'numeric' ? '00' : 'AA'}
+                   onChange={(e) => setVal({ ...val, code: cleanPair(val.position, e.target.value) })} /></label>
+          <label className="field grow"><span>Name</span>
+            <input value={val.name} onChange={(e) => setVal({ ...val, name: e.target.value })} /></label>
+          <button className="btn primary" disabled={val.code.length !== 2 || !val.name}>Add code</button>
         </form>
       )}
     </section>

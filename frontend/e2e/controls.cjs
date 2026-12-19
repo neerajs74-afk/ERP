@@ -1,5 +1,5 @@
 // Browser walk-through: approval modes, roles with SoD checks, evidenced opening-balance correction (dev mode).
-// Needs: fresh database (migrations 0001-0004 + seed), API on :3000 with AUTH_MODE=dev, `vite preview` on :4173.
+// Needs: fresh database (migrations 0001-0006 + seed), API on :3000 with AUTH_MODE=dev, `vite preview` on :4173.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const BASE = process.env.BASE_URL || 'http://localhost:4173';
@@ -61,9 +61,9 @@ const U = { maker: '30000000-0000-0000-0000-000000000001', checker: '30000000-00
   log('button label in direct mode:', await page.locator('.actions.end .btn.primary').innerText());
   const row = (i) => page.locator('table.entry tbody tr').nth(i);
   await row(0).locator('select').nth(0).selectOption('500300'); await row(0).locator('input.num').fill('180');
-  await row(0).locator('select').nth(3).selectOption('AC'); await row(0).locator('select').nth(4).selectOption('ADMIN');
+  await row(0).locator('select').nth(3).selectOption('01XZAC'); await row(0).locator('select').nth(4).selectOption('01XZACA01');
   await row(1).locator('select').nth(0).selectOption('100100'); await row(1).locator('select').nth(1).selectOption('C');
-  await row(1).locator('input.num').fill('180'); await row(1).locator('select').nth(3).selectOption('AC');
+  await row(1).locator('input.num').fill('180'); await row(1).locator('select').nth(3).selectOption('01XZAC');
   await page.locator('.head-form input').nth(3).fill('Bank charges December');
   await page.getByRole('button', { name: 'Save and post' }).click();
   await page.waitForSelector('.badge.s-posted');
@@ -73,8 +73,8 @@ const U = { maker: '30000000-0000-0000-0000-000000000001', checker: '30000000-00
   // 3. Opening balances via API (the cockpit has its own walk-through), accepted
   const req = page.context().request;
   let r = await req.post(`${BASE}/api/v1/journals`, { ...apiAs(U.fc), data: { leCode: 'XYZL', docType: 'OB', docDate: '2026-11-30', postingDate: '2026-11-30',
-    lines: [{ accountCode: '100100', dc: 'D', amount: 320000, businessPlaceCode: 'XYZ-UP', profitCentreCode: 'AC' },
-            { accountCode: '300100', dc: 'C', amount: 320000, businessPlaceCode: 'XYZ-UP', profitCentreCode: 'AC' }] } });
+    lines: [{ accountCode: '100100', dc: 'D', amount: 320000, businessPlaceCode: 'XYZ-UP', profitCentreCode: '01XZAC' },
+            { accountCode: '300100', dc: 'C', amount: 320000, businessPlaceCode: 'XYZ-UP', profitCentreCode: '01XZAC' }] } });
   const ob = await r.json();
   await req.post(`${BASE}/api/v1/journals/${ob.doc_id}/submit`, apiAs(U.fc));
   await req.post(`${BASE}/api/v1/migration/XYZL/legacy-tb`, { ...apiAs(U.fc), data: { rows: [{ accountCode: '100100', balance: 320000 }, { accountCode: '300100', balance: -320000 }] } });
@@ -87,9 +87,9 @@ const U = { maker: '30000000-0000-0000-0000-000000000001', checker: '30000000-00
   await page.getByRole('link', { name: 'Raise correction (OC)' }).click();
   await page.waitForSelector('text=Opening balance correction');
   await page.locator('.head-form input').nth(3).fill('HDFC statement of 30 Nov shows 75 more than the legacy ledger');
-  await row(0).locator('select').nth(0).selectOption('100100'); await row(0).locator('input.num').fill('75'); await row(0).locator('select').nth(3).selectOption('AC');
+  await row(0).locator('select').nth(0).selectOption('100100'); await row(0).locator('input.num').fill('75'); await row(0).locator('select').nth(3).selectOption('01XZAC');
   await row(1).locator('select').nth(0).selectOption('300100'); await row(1).locator('select').nth(1).selectOption('C');
-  await row(1).locator('input.num').fill('75'); await row(1).locator('select').nth(3).selectOption('AC');
+  await row(1).locator('input.num').fill('75'); await row(1).locator('select').nth(3).selectOption('01XZAC');
   await page.screenshot({ path: out('c3-oc-entry') });
   await page.getByRole('button', { name: 'Save draft and add evidence' }).click();
   await page.waitForSelector('.evidence');

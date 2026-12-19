@@ -14,11 +14,11 @@ CREATE FUNCTION pg_temp.check(p_test text, p_ok boolean, p_detail text) RETURNS 
 $$ INSERT INTO results (test, ok, detail) VALUES (p_test, coalesce(p_ok, false), p_detail) $$;
 
 -- Second synthetic tenant with structured codes (set up as owner)
-INSERT INTO tenant (tenant_id, code, name, group_currency, structured_codes)
-VALUES ('a0000000-0000-0000-0000-000000000009', 'STR', 'Structured test group (synthetic)', 'INR', true);
-INSERT INTO legal_entity (le_id, tenant_id, code, name, pan) VALUES
- ('b9000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000009','XYOL','XY Oils Ltd (synthetic)','XYOPL1111A'),
- ('b9000000-0000-0000-0000-000000000002','a0000000-0000-0000-0000-000000000009','QRTL','QR Trading Ltd (synthetic)','QRTPL2222B');
+INSERT INTO tenant (tenant_id, code, name, group_currency)
+VALUES ('a0000000-0000-0000-0000-000000000009', 'STR', 'Structured test group (synthetic)', 'INR');
+INSERT INTO legal_entity (le_id, tenant_id, code, short_code, name, pan) VALUES
+ ('b9000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000009','XYOL','XY','XY Oils Ltd (synthetic)','XYOPL1111A'),
+ ('b9000000-0000-0000-0000-000000000002','a0000000-0000-0000-0000-000000000009','QRTL','QR','QR Trading Ltd (synthetic)','QRTPL2222B');
 INSERT INTO business_place (bplace_id, tenant_id, le_id, code, gstin, name, sap_code, tds_section) VALUES
  ('c9000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000009','b9000000-0000-0000-0000-000000000001','XY-UP','09XYOPL1111A1Z1','XY Uttar Pradesh','XY01','XY01');
 INSERT INTO app_user (user_id, tenant_id, email, display_name) VALUES
@@ -38,9 +38,8 @@ SELECT set_config('app.user_id', '39000000-0000-0000-0000-000000000001', false);
 SELECT pg_temp.check('New tenant gets the default cost centre departments',
   (SELECT count(*) FROM cc_department) = 12, (SELECT count(*) || ' departments' FROM cc_department));
 
-SELECT pg_temp.expect_error('Plant needs the LE short code first',
-  format($q$INSERT INTO erp.plant (tenant_id, le_id, bplace_id, code, name, function) VALUES (erp.current_tenant(), %L, %L, '01XY', 'Crushing', 'COF')$q$, :LE, :BP), 'ERP-ORG-001');
-UPDATE legal_entity SET short_code = 'XY' WHERE le_id = :LE;
+SELECT pg_temp.expect_error('Every LE needs a short code',
+  $q$INSERT INTO erp.legal_entity (tenant_id, code, name, pan) VALUES (erp.current_tenant(), 'NOSC', 'No short code', 'NOSPL3333C')$q$, 'short_code');
 SELECT pg_temp.expect_error('Plant code must be two digits + short code',
   format($q$INSERT INTO erp.plant (tenant_id, le_id, bplace_id, code, name) VALUES (erp.current_tenant(), %L, %L, '01AB', 'Wrong')$q$, :LE, :BP), 'ERP-ORG-002');
 INSERT INTO plant (plant_id, tenant_id, le_id, bplace_id, code, name, function)
@@ -99,12 +98,9 @@ SELECT set_config('app.user_id', '39000000-0000-0000-0000-000000000002', false);
 SELECT pg_temp.expect_error('Generator needs master.manage',
   $q$SELECT erp.generate_cost_centres('e9000000-0000-0000-0000-000000000001')$q$, 'ERP-ORG-015');
 
--- Free coding (seed tenant): product segment derives onto lines; PC segments freeze once used
+-- Seed tenant: product segment derives onto lines; PC segments freeze once used
 SELECT set_config('app.tenant_id', 'a0000000-0000-0000-0000-000000000001', false);
 SELECT set_config('app.user_id', '30000000-0000-0000-0000-000000000001', false);
-INSERT INTO segment (segment_id, tenant_id, code, name, kind)
-VALUES ('d0000000-0000-0000-0000-000000000011', current_tenant(), 'EDIB', 'Edible oil', 'product');
-UPDATE profit_centre SET product_segment_id = 'd0000000-0000-0000-0000-000000000011' WHERE code = 'AC';
 INSERT INTO journal_header (doc_id, tenant_id, le_id, doc_type, doc_date, posting_date, doc_currency, created_by)
 VALUES ('99000000-0000-0000-0000-000000000001', current_tenant(), 'b0000000-0000-0000-0000-000000000001', 'JV', '2026-12-10', '2026-12-10', 'INR', current_app_user());
 INSERT INTO journal_line (tenant_id, doc_id, line_no, le_id, account_id, dc, amount_doc, bplace_id, pc_id)
@@ -112,12 +108,12 @@ SELECT current_tenant(), '99000000-0000-0000-0000-000000000001', 1, 'b0000000-00
        'c0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000003'
   FROM gl_account WHERE code = '100100';
 SELECT pg_temp.check('Line carries unit and product segment from the PC',
-  (SELECT segment_id = 'd0000000-0000-0000-0000-000000000003' AND product_segment_id = 'd0000000-0000-0000-0000-000000000011'
-     FROM journal_line WHERE doc_id = '99000000-0000-0000-0000-000000000001'), 'ADMN + EDIB');
+  (SELECT segment_id = 'd0000000-0000-0000-0000-000000000003' AND product_segment_id = 'd0000000-0000-0000-0000-000000000013'
+     FROM journal_line WHERE doc_id = '99000000-0000-0000-0000-000000000001'), 'A + C');
 SELECT pg_temp.expect_error('PC segments fixed once it has postings',
-  $q$UPDATE erp.profit_centre SET product_segment_id = NULL WHERE code = 'AC'$q$, 'ERP-ORG-009');
-SELECT pg_temp.check('Free coding still accepts legacy-style codes',
-  EXISTS (SELECT 1 FROM plant WHERE code = 'PPL-MTH'), 'PPL-MTH');
+  $q$UPDATE erp.profit_centre SET product_segment_id = 'd0000000-0000-0000-0000-000000000011', code = '01XZAE' WHERE code = '01XZAC'$q$, 'ERP-ORG-009');
+SELECT pg_temp.check('Unit and product segment may share a letter',
+  (SELECT count(*) FROM segment WHERE code = 'A') = 2, 'A admin / A agri');
 
 SELECT pg_temp.check('Audit chain intact (seed tenant)', verify_audit_chain(current_tenant()) IS NULL, 'ok');
 SELECT set_config('app.tenant_id', 'a0000000-0000-0000-0000-000000000009', false);

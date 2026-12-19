@@ -1,5 +1,5 @@
 // Browser walk-through: opening balance cockpit (upload, row errors, guided acceptance, delete for reload) and GST series.
-// Needs: fresh database (migrations 0001-0004 + seed), API on :3000 with AUTH_MODE=dev, `vite preview` on :4173.
+// Needs: fresh database (migrations 0001-0006 + seed), API on :3000 with AUTH_MODE=dev, `vite preview` on :4173.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const BASE = process.env.BASE_URL || 'http://localhost:4173';
@@ -32,15 +32,15 @@ const tmp = (name, text) => { const p = `/tmp/${name}`; fs.writeFileSync(p, text
 
   // 1. a file with mistakes
   await upload('GL balances', tmp('gl-bad.csv',
-    'account_code,business_place,profit_centre,cost_centre,balance,text\n100100,XYZ-UP,AC,,250000,Bank\n200100,XYZ-UP,AC,,-18500,Vendors\n500100,XYZ-UP,AC,,1200,Rent YTD\n'));
+    'account_code,business_place,profit_centre,cost_centre,balance,text\n100100,XYZ-UP,01XZAC,,250000,Bank\n200100,XYZ-UP,01XZAC,,-18500,Vendors\n500100,XYZ-UP,01XZAC,,1200,Rent YTD\n'));
   log('row errors:', await card('GL balances').locator('.errors tbody tr').count(), '|', (await card('GL balances').locator('.errors tbody tr').first().innerText()).replace(/\s+/g, ' '));
   await page.screenshot({ path: out('m1-row-errors') });
 
   // 2. correct files, with a 500 difference against the legacy TB
   await upload('GL balances', tmp('gl.csv',
-    'account_code,business_place,profit_centre,cost_centre,balance,text\n100100,XYZ-UP,AC,,"2,50,000.00",HDFC current\n120100,XYZ-KA,PE,,40000,Mustard seed\n300100,XYZ-UP,AC,,"(2,71,500)",Share capital\n500100,XYZ-UP,AC,ADMIN,"1,500",Rent YTD\n'));
+    'account_code,business_place,profit_centre,cost_centre,balance,text\n100100,XYZ-UP,01XZAC,,"2,50,000.00",HDFC current\n120100,XYZ-KA,01XZPE,,40000,Mustard seed\n300100,XYZ-UP,01XZAC,,"(2,71,500)",Share capital\n500100,XYZ-UP,01XZAC,01XZACA01,"1,500",Rent YTD\n'));
   await upload('Customer and vendor open items', tmp('oi.csv',
-    'role,bp_code,reference,document_date,due_date,amount,business_place,profit_centre,text\nvendor,V0001,SKT/1123,2026-11-12,2026-12-27,18500,XYZ-UP,AC,Freight\ncustomer,C0001,XYZ/INV/0981,2026-11-20,2026-12-20,"1,500",XYZ-UP,AC,\n'));
+    'role,bp_code,reference,document_date,due_date,amount,business_place,profit_centre,text\nvendor,V0001,SKT/1123,2026-11-12,2026-12-27,18500,XYZ-UP,01XZAC,Freight\ncustomer,C0001,XYZ/INV/0981,2026-11-20,2026-12-20,"1,500",XYZ-UP,01XZAC,\n'));
   await upload('Legacy trial balance', tmp('legacy.csv',
     'account_code,balance\n100100,250500\n120100,40000\n110100,1500\n200100,-18500\n300100,-272000\n500100,1500\n999999,-3000\n'));
   await page.waitForTimeout(500);
@@ -56,7 +56,7 @@ const tmp = (name, text) => { const p = `/tmp/${name}`; fs.writeFileSync(p, text
 
   // 4. clean reload, accepted
   await upload('GL balances', tmp('gl2.csv',
-    'account_code,business_place,profit_centre,cost_centre,balance\n100100,XYZ-UP,AC,,250500\n300100,XYZ-UP,AC,,-250500\n'));
+    'account_code,business_place,profit_centre,cost_centre,balance\n100100,XYZ-UP,01XZAC,,250500\n300100,XYZ-UP,01XZAC,,-250500\n'));
   await upload('Legacy trial balance', tmp('legacy2.csv', 'account_code,balance\n100100,250500\n300100,-250500\n'));
   await page.waitForTimeout(500);
   log('needs acknowledgement:', await page.locator('.ack').count() > 0);

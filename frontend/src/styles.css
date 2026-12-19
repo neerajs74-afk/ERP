@@ -186,3 +186,15 @@ table.grid.compact td, table.grid.compact th { padding: 5px 8px; }
 section > h2 { font-size: 15px; margin: 22px 0 8px; }
 .grid tr.sel td { background: var(--sel, #eef4ff); }
 .btn.small { padding: 3px 8px; font-size: 12px; }
+
+/* material groups */
+.pairs { display: flex; gap: 8px; margin-top: 10px; }
+.pair { flex: 1; border: 1px solid var(--line, #e2e6ee); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+.pair b { font-size: 18px; letter-spacing: 2px; }
+.pair.ok { border-color: #8fc9a3; background: #f2faf5; }
+.pair.bad { border-color: #e3a1a1; background: #fdf3f3; }
+.pair-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.pair-tables .card h3 { margin: 0 0 6px; font-size: 14px; }
+.field.grow { flex: 1; }
+.pill.follows { opacity: 0.55; font-style: italic; }
+button.link { background: none; border: 0; color: var(--accent, #2f6fde); cursor: pointer; padding: 0 4px; }

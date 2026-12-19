@@ -17,7 +17,7 @@ let app: INestApplication;
 beforeAll(async () => {
   psql(`-c "DROP DATABASE IF EXISTS ${DB} WITH (FORCE)" -c "CREATE DATABASE ${DB}"`);
   for (const f of ['migrations/0001_ledger_core.sql', 'migrations/0002_auth.sql', 'migrations/0003_permissions_numbering_evidence.sql',
-                   'migrations/0004_gst_series_ob_acceptance.sql', 'migrations/0005_org_coding_segments_cc_templates.sql', 'seed/0001_synthetic_abg.sql']) {
+                   'migrations/0004_gst_series_ob_acceptance.sql', 'migrations/0005_org_coding_segments_cc_templates.sql', 'migrations/0006_structured_periods_material_group.sql', 'seed/0001_synthetic_abg.sql']) {
     psql(`-d ${DB} -f ${root}/db/${f}`);
   }
   Object.assign(process.env, { DATABASE_URL: `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`, AUTH_MODE: 'dev', MAIL_PROVIDER: 'none' });
@@ -30,14 +30,14 @@ afterAll(async () => { await app?.close(); });
 describe('Organisation structure and cost centre catalogue', () => {
   const http = () => request(app.getHttpServer());
 
-  it('shows the structure with segments, plants and profit centres', async () => {
+  it('shows the structured organisation', async () => {
     const r = await http().get('/api/v1/org/structure').set(as(U.maker)).expect(200);
-    expect(r.body.structuredCodes).toBe(false);
-    expect(r.body.legalEntities.map((l: any) => l.code)).toEqual(['UVWL', 'XYZL']);
-    expect(r.body.plants.find((p: any) => p.code === 'PPL-MTH').business_place).toBe('XYZ-UP');
-    expect(r.body.segments.every((s: any) => s.kind === 'unit')).toBe(true);
-    const ac = r.body.profitCentres.find((p: any) => p.code === 'AC');
-    expect(ac.legal_entities).toEqual(['UVWL', 'XYZL']);
+    expect(r.body.structuredCodes).toBe(true);
+    expect(r.body.legalEntities.map((l: any) => [l.code, l.short_code])).toEqual([['UVWL', 'UV'], ['XYZL', 'XZ']]);
+    expect(r.body.plants.find((p: any) => p.code === '01XZ')).toMatchObject({ business_place: 'XYZ-UP', function: 'COF' });
+    expect(r.body.segments.filter((s: any) => s.kind === 'product').map((s: any) => s.code)).toEqual(['A', 'C', 'E']);
+    const ac = r.body.profitCentres.find((p: any) => p.code === '01XZAC');
+    expect(ac).toMatchObject({ unit_segment: 'A', product_segment: 'C', plant: '01XZ', legal_entities: ['XYZL'] });
     expect(r.body.plantFunctions.COF).toBeDefined();
   });
 
@@ -47,24 +47,22 @@ describe('Organisation structure and cost centre catalogue', () => {
     await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.maker)).send({ letter: 'A', num: '01', name: 'General admin' }).expect(403);
     await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'A', num: '1', name: 'x' }).expect(400);
     await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'A', num: '01', name: 'General admin' }).expect(201);
-    await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'D', num: '01', name: 'Accounts', unitSegments: ['PROD'] }).expect(201);
-    await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'J', num: '01', name: 'Trade marketing', unitSegments: ['TRAD'] }).expect(201);
+    await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'D', num: '01', name: 'Accounts', unitSegments: ['P'] }).expect(201);
+    await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'J', num: '01', name: 'Trade marketing', unitSegments: ['T'] }).expect(201);
   });
 
-  it('generates cost centres from the catalogue for a single-LE profit centre', async () => {
-    const r = await http().post('/api/v1/org/profit-centres/PE/cost-centres/generate').set(as(U.fc)).expect(201);
+  it('generates cost centres from the catalogue for a profit centre', async () => {
+    const r = await http().post('/api/v1/org/profit-centres/01XZPE/cost-centres/generate').set(as(U.fc)).expect(201);
     expect(r.body.created).toBe(2);
-    const cc = await http().get('/api/v1/org/cost-centres?pc=PE').set(as(U.maker)).expect(200);
-    expect(cc.body.map((c: any) => c.code)).toEqual(expect.arrayContaining(['PEA01', 'PED01', 'KOLHU']));
-    expect(cc.body.find((c: any) => c.code === 'PED01').department).toBe('Finance & accounts');
-    const again = await http().post('/api/v1/org/profit-centres/PE/cost-centres/generate').set(as(U.fc)).expect(201);
+    const cc = await http().get('/api/v1/org/cost-centres?pc=01XZPE').set(as(U.maker)).expect(200);
+    expect(cc.body.map((c: any) => c.code)).toEqual(['01XZPEA01', '01XZPEB01', '01XZPED01']);
+    expect(cc.body.find((c: any) => c.code === '01XZPED01').department).toBe('Finance & accounts');
+    const again = await http().post('/api/v1/org/profit-centres/01XZPE/cost-centres/generate').set(as(U.fc)).expect(201);
     expect(again.body.created).toBe(0);
   });
 
-  it('refuses generation for shared profit centres and for users without master.manage', async () => {
-    const shared = await http().post('/api/v1/org/profit-centres/AC/cost-centres/generate').set(as(U.fc)).expect(422);
-    expect(shared.body.code).toBe('ERP-ORG-014');
-    const denied = await http().post('/api/v1/org/profit-centres/PE/cost-centres/generate').set(as(U.maker)).expect(422);
+  it('refuses generation without master.manage and for unknown profit centres', async () => {
+    const denied = await http().post('/api/v1/org/profit-centres/01XZPE/cost-centres/generate').set(as(U.maker)).expect(422);
     expect(denied.body.code).toBe('ERP-ORG-015');
     await http().post('/api/v1/org/profit-centres/NOPE/cost-centres/generate').set(as(U.fc)).expect(404);
   });

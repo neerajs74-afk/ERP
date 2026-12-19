@@ -35,9 +35,8 @@ export class OrgController {
     return this.db.withContext(ctx, async (c) => {
       await requireAny(c, 'report.view', 'master.manage');
       const q = async (sql: string) => (await c.query(sql)).rows;
-      const [tenant] = await q(`SELECT code, name, structured_codes FROM tenant WHERE tenant_id = current_tenant()`);
-      return {
-        structuredCodes: tenant?.structured_codes ?? false,
+            return {
+        structuredCodes: true,
         plantFunctions: PLANT_FUNCTIONS,
         legalEntities: await q(`SELECT code, short_code, name FROM legal_entity ORDER BY code`),
         businessPlaces: await q(

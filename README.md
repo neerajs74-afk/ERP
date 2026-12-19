@@ -28,6 +28,7 @@ psql -d erp -f db/migrations/0002_auth.sql
 psql -d erp -f db/migrations/0003_permissions_numbering_evidence.sql
 psql -d erp -f db/migrations/0004_gst_series_ob_acceptance.sql
 psql -d erp -f db/migrations/0005_org_coding_segments_cc_templates.sql
+psql -d erp -f db/migrations/0006_structured_periods_material_group.sql
 psql -d erp -f db/seed/0001_synthetic_abg.sql
 cd api && npm install
 DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev   # or AUTH_MODE=session MFA_KEY=... COOKIE_SECURE=false
@@ -63,11 +64,25 @@ cd frontend && npm install && npm run dev     # http://localhost:5173, pick a sy
   (ROF, COF, PPL, PKG, CNF, TRD, ISD).
 - Segments are **unit** or **product** segments. A profit centre has one of each and may belong to one **plant**; a plant
   profit centre is usable only in that plant's legal entity. Journal lines carry both segments, derived from the profit centre.
-- **Structured codes** (optional, per group): plant = two digits + LE short code (`01XY`), profit centre = plant + unit
-  letter + product letter (`01XYPE`), cost centre = profit centre + department letter + two digits (`01XYPEA01`).
-  Groups without it keep free codes.
+- **Structured codes, standard for every rollout**: plant = two digits + LE short code (`01XY`), profit centre = plant +
+  unit letter + product letter (`01XYPE`), cost centre = profit centre + department letter + two digits (`01XYPEA01`).
+  A unit and a product segment may share a letter (A admin / A agri commodity).
 - **Cost centre catalogue**: departments (12 defaults, editable) and templates, copied to a profit centre with the
   generator (screen OX18, `master.manage`).
+
+## Posting periods by account type (SAP OB52 standard)
+
+Each period opens per role group for “+” (all account types), which must be open for any posting. An entry for a
+specific account type (A assets, D customers, K vendors, M materials, S general ledger) can close that type on its own;
+it never opens a period that “+” has closed. Removing the entry returns the type to “+”. Lines map to D or K through
+their reconciliation account, otherwise S.
+
+## Material group code
+
+Pairs of two characters, odd pairs numeric (00-99), even pairs letters (AA-ZZ): material group, base material, packing
+size, packing type (positions can be added). Each pair is a code in its own table and unique across the scheme, so two
+numeric pairs in one code never share a value and any pair names its table. Groups are named from their pairs unless
+given a name (screen OMSF).
 
 ## Sign-in
 
@@ -129,6 +144,10 @@ link back so the admin can retry. Amazon SES is planned as the next provider beh
 | GET | `/api/v1/org/cost-centres?pc=` | Cost centres, with department |
 | GET / POST | `/api/v1/org/cc-catalogue[/templates]` | Cost centre departments and templates |
 | POST | `/api/v1/org/profit-centres/:code/cost-centres/generate` | Create the catalogue's cost centres for one profit centre |
+| DELETE | `/api/v1/periods/:le/:fy/:period/:roleGroup/:accountType` | Remove an account-type entry (type follows “+”) |
+| GET | `/api/v1/materials/code-schemes/MATGRP[/decode?code=]` | Pair tables; explain a code pair by pair |
+| POST / PUT | `/api/v1/materials/code-schemes/MATGRP/{dimensions,values[/:code]}` | Add a position or a pair; rename or deactivate a pair |
+| GET / POST | `/api/v1/materials/groups` | Material groups |
 
 Rule violations return HTTP 422 with a code such as `ERP-FI-001` (unbalanced) or `ERP-WF-004` (self-approval).
 
@@ -138,6 +157,7 @@ Rule violations return HTTP 422 with a code such as `ERP-FI-001` (unbalanced) or
 psql -d erp_test -f db/tests/0001_ledger_core_smoke.sql   # 33 database checks (fresh DB, migrations only)
 psql -d erp_t3 -f db/tests/0003_controls_smoke.sql        # 44 checks (fresh DB, migrations + seed)
 psql -d erp_t5 -f db/tests/0005_org_coding_smoke.sql      # 24 checks (fresh DB, migrations + seed)
+psql -d erp_t6 -f db/tests/0006_periods_matgroup_smoke.sql # 23 checks (fresh DB, migrations + seed)
 cd api && npm test                                        # 46 API tests (ledger, sign-in, email, permissions, migration, GST series)
 cd frontend && node e2e/flow.cjs                          # ledger walk-through in Chrome (dev mode)
 cd frontend && node e2e/signin.cjs                        # sign-in walk-through in Chrome (session mode)

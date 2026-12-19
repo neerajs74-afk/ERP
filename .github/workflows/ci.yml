@@ -19,25 +19,19 @@ jobs:
       PGPORT: 5432
     steps:
       - uses: actions/checkout@v4
-      - name: Database rules (smoke test)
+      - name: Database rules (smoke tests)
         run: |
-          psql -h localhost -U postgres -c "CREATE DATABASE erp_test"
-          psql -h localhost -U postgres -d erp_test -v ON_ERROR_STOP=1 -q -f db/migrations/0001_ledger_core.sql
-          psql -h localhost -U postgres -d erp_test -v ON_ERROR_STOP=1 -q -f db/migrations/0002_auth.sql
-          psql -h localhost -U postgres -d erp_test -v ON_ERROR_STOP=1 -q -f db/migrations/0003_permissions_numbering_evidence.sql
-          psql -h localhost -U postgres -d erp_test -v ON_ERROR_STOP=1 -q -f db/migrations/0004_gst_series_ob_acceptance.sql
-          psql -h localhost -U postgres -d erp_test -v ON_ERROR_STOP=1 -q -f db/migrations/0005_org_coding_segments_cc_templates.sql
+          fresh() {
+            psql -h localhost -U postgres -c "CREATE DATABASE $1"
+            for f in db/migrations/*.sql; do psql -h localhost -U postgres -d $1 -v ON_ERROR_STOP=1 -q -f $f > /dev/null; done
+          }
+          fresh erp_test
           psql -h localhost -U postgres -d erp_test -q -f db/tests/0001_ledger_core_smoke.sql | tee smoke.txt
-          psql -h localhost -U postgres -c "CREATE DATABASE erp_t3"
-          for f in migrations/0001_ledger_core migrations/0002_auth migrations/0003_permissions_numbering_evidence migrations/0004_gst_series_ob_acceptance migrations/0005_org_coding_segments_cc_templates seed/0001_synthetic_abg; do
-            psql -h localhost -U postgres -d erp_t3 -v ON_ERROR_STOP=1 -q -f db/$f.sql > /dev/null
+          for t in 0003_controls_smoke 0005_org_coding_smoke 0006_periods_matgroup_smoke; do
+            fresh erp_$t
+            psql -h localhost -U postgres -d erp_$t -v ON_ERROR_STOP=1 -q -f db/seed/0001_synthetic_abg.sql > /dev/null
+            psql -h localhost -U postgres -d erp_$t -q -f db/tests/$t.sql | tee -a smoke.txt
           done
-          psql -h localhost -U postgres -d erp_t3 -q -f db/tests/0003_controls_smoke.sql | tee -a smoke.txt
-          psql -h localhost -U postgres -c "CREATE DATABASE erp_t5"
-          for f in migrations/0001_ledger_core migrations/0002_auth migrations/0003_permissions_numbering_evidence migrations/0004_gst_series_ob_acceptance migrations/0005_org_coding_segments_cc_templates seed/0001_synthetic_abg; do
-            psql -h localhost -U postgres -d erp_t5 -v ON_ERROR_STOP=1 -q -f db/$f.sql > /dev/null
-          done
-          psql -h localhost -U postgres -d erp_t5 -q -f db/tests/0005_org_coding_smoke.sql | tee -a smoke.txt
           grep -q "FAIL" smoke.txt && exit 1 || true
       - uses: actions/setup-node@v4
         with:

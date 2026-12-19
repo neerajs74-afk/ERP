@@ -110,6 +110,8 @@ export function BpLedger({ ctx, role }) {
 /* ------------------------------------------------------------------ periods */
 const GROUPS = ['operations', 'finance', 'close']
 
+const ACCOUNT_TYPES = [['+', 'All account types'], ['A', 'Assets'], ['D', 'Customers'], ['K', 'Vendors'], ['M', 'Materials'], ['S', 'General ledger']]
+
 export function Periods({ ctx }) {
   const [fy, setFy] = useState(fyNow())
   const [rows, setRows] = useState(null)
@@ -119,13 +121,19 @@ export function Periods({ ctx }) {
   useEffect(() => { setRows(null); load() }, [ctx.le, fy]) // eslint-disable-line react-hooks/exhaustive-deps
   const canChange = ctx.can('period.manage', 'period.reopen')
 
+  const [acct, setAcct] = useState('+')
   const toggle = async (period, group, open) => {
     let reason
     if (open) {
       reason = window.prompt(`Reason for opening period ${period} for ${group}? (required to reopen a closed period)`) || undefined
     }
     setBusy(true); setError(null)
-    try { await api(`/periods/${ctx.le}/${fy}/${period}`, { method: 'POST', body: { roleGroup: group, open, reason } }); await load() }
+    try { await api(`/periods/${ctx.le}/${fy}/${period}`, { method: 'POST', body: { roleGroup: group, open, reason, accountType: acct } }); await load() }
+    catch (e) { setError(e) } finally { setBusy(false) }
+  }
+  const clearEntry = async (period, group) => {
+    setBusy(true); setError(null)
+    try { await api(`/periods/${ctx.le}/${fy}/${period}/${group}/${acct}`, { method: 'DELETE' }); await load() }
     catch (e) { setError(e) } finally { setBusy(false) }
   }
 
@@ -134,12 +142,20 @@ export function Periods({ ctx }) {
       <div className="page-head">
         <h1>Posting periods <small>{ctx.le} · OB52</small></h1>
         <div className="actions">
+          <select value={acct} onChange={(e) => setAcct(e.target.value)} aria-label="Account type">
+            {ACCOUNT_TYPES.map(([k, l]) => <option key={k} value={k}>{k} · {l}</option>)}
+          </select>
           <select value={fy} onChange={(e) => setFy(Number(e.target.value))} aria-label="Fiscal year">
             {FY_CHOICES.map((y) => <option key={y} value={y}>FY {fyLabel(y)}</option>)}
           </select>
         </div>
       </div>
       {!canChange && <div className="alert">Opening and closing periods needs period.manage; reopening a closed one needs period.reopen.</div>}
+      <div className="alert">
+        {acct === '+'
+          ? <>“+” applies to every account type and must be open for any posting. Pick an account type above to close it separately (for example vendors while the rest stays open).</>
+          : <>Entries for <b>{acct} · {ACCOUNT_TYPES.find(([k]) => k === acct)[1]}</b>. Without an entry the type follows “+”; an entry can only restrict, never open a period that “+” has closed.</>}
+      </div>
       <ErrorBox error={error} />
       {!rows ? <p className="muted">Loading…</p> : !rows.length ? <p className="empty">FY {fyLabel(fy)} is not set up for {ctx.le}.</p> : (
         <table className="grid periods">
@@ -150,13 +166,20 @@ export function Periods({ ctx }) {
                 <td className="mono">{r.period === 0 ? 'M' : r.period}</td>
                 <td className="muted">{r.kind}</td><td>{r.start_date}</td><td>{r.end_date}</td>
                 {GROUPS.map((g) => {
-                  const open = r.open?.[g]
+                  const base = r.open?.[g]
+                  const entry = acct === '+' ? undefined : r.entries?.[g]?.[acct]
+                  const open = entry === undefined ? base : entry
+                  const follows = acct !== '+' && entry === undefined
+                  const flagged = acct === '+' && Object.keys(r.entries?.[g] || {}).length > 0
                   return (
                     <td key={g} className="c">
-                      <button className={`pill ${open ? 'on' : 'off'}`} disabled={!canChange || busy}
-                              onClick={() => toggle(r.period, g, !open)} aria-label={`Period ${r.period} ${g} ${open ? 'open' : 'closed'}`}>
-                        {open ? 'Open' : 'Closed'}
+                      <button className={`pill ${open ? 'on' : 'off'}${follows ? ' follows' : ''}`} disabled={!canChange || busy}
+                              onClick={() => toggle(r.period, g, !open)} aria-label={`Period ${r.period} ${g} ${acct} ${open ? 'open' : 'closed'}`}>
+                        {follows ? `+ ${open ? 'open' : 'closed'}` : open ? 'Open' : 'Closed'}
                       </button>
+                      {acct !== '+' && entry !== undefined && canChange && (
+                        <button className="link small" disabled={busy} onClick={() => clearEntry(r.period, g)} title="Remove entry; follow + again">×</button>)}
+                      {flagged && <span className="muted small" title="Account-type entries exist"> {Object.entries(r.entries[g]).map(([k, v]) => `${k}${v ? '' : '✕'}`).join(' ')}</span>}
                     </td>
                   )
                 })}

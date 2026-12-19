@@ -9,13 +9,13 @@ import { Db, RequestContext } from './db';
 const TEMPLATES: Record<string, { columns: string[]; example: string[][]; help: string }> = {
   gl: {
     columns: ['account_code', 'business_place', 'profit_centre', 'cost_centre', 'balance', 'text'],
-    example: [['100100', 'XYZ-UP', 'AC', '', '250000.00', 'HDFC current account'], ['300100', 'XYZ-UP', 'AC', '', '-250000.00', 'Share capital']],
+    example: [['100100', 'XYZ-UP', '01XZAC', '', '250000.00', 'HDFC current account'], ['300100', 'XYZ-UP', '01XZAC', '', '-250000.00', 'Share capital']],
     help: 'GL balances of accounts that are not customer or vendor control accounts. Debit balances positive, credit balances negative. Cost centre only on P&L accounts.',
   },
   open_items: {
     columns: ['role', 'bp_code', 'reference', 'document_date', 'due_date', 'amount', 'business_place', 'profit_centre', 'text'],
-    example: [['vendor', 'V0001', 'SKT/1123', '2026-11-12', '2026-12-27', '18500.00', 'XYZ-UP', 'AC', 'Freight bill'],
-              ['customer', 'C0001', 'XYZ/INV/0981', '2026-11-20', '2026-12-20', '64000.00', 'XYZ-UP', 'AC', 'Invoice']],
+    example: [['vendor', 'V0001', 'SKT/1123', '2026-11-12', '2026-12-27', '18500.00', 'XYZ-UP', '01XZAC', 'Freight bill'],
+              ['customer', 'C0001', 'XYZ/INV/0981', '2026-11-20', '2026-12-20', '64000.00', 'XYZ-UP', '01XZAC', 'Invoice']],
     help: 'One row per unpaid invoice or advance. Amount positive = outstanding (customer owes us / we owe vendor); negative = advance.',
   },
   legacy_tb: {

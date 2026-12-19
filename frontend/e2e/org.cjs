@@ -26,7 +26,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   log('profit centres:', await page.locator('h2:has-text("Profit centres") + table tbody tr').count());
 
   const form = page.locator('form.head-form');
-  for (const [letter, num, name, segs] of [['A', '01', 'General admin', ''], ['D', '01', 'Accounts', 'PROD'], ['K', '01', 'Packing line', 'PROD']]) {
+  for (const [letter, num, name, segs] of [['A', '01', 'General admin', ''], ['D', '01', 'Accounts', 'P'], ['K', '01', 'Packing line', 'P']]) {
     await form.locator('select').selectOption(letter);
     await form.locator('input').nth(0).fill(num);
     await form.locator('input').nth(1).fill(name);
@@ -36,11 +36,11 @@ fs.mkdirSync(SHOTS, { recursive: true });
   }
   log('templates saved:', await page.locator('h2:has-text("Cost centre catalogue") ~ table').first().locator('tbody tr').count());
 
-  const pe = page.locator('tr', { has: page.locator('a', { hasText: /^PE$/ }) });
+  const pe = page.locator('tr', { has: page.locator('a', { hasText: /^01XZPE$/ }) });
   await pe.getByRole('button', { name: 'Create from catalogue' }).click();
-  await page.waitForSelector('text=3 cost centres created for PE.');
-  await page.waitForSelector('.card h3:has-text("Cost centres of PE") + table tbody tr');
-  log('generated for PE; rows shown:', await page.locator('.card h3:has-text("Cost centres of PE") + table tbody tr').count());
+  await page.waitForSelector('text=3 cost centres created for 01XZPE.');
+  await page.waitForSelector('.card h3:has-text("Cost centres of 01XZPE") + table tbody tr');
+  log('generated for PE; rows shown:', await page.locator('.card h3:has-text("Cost centres of 01XZPE") + table tbody tr').count());
   await page.screenshot({ path: `${SHOTS}/org-1-structure.png`, fullPage: true });
 
   await signIn('Asha Maker');
