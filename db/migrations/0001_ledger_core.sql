@@ -925,6 +925,15 @@ REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON audit_event, audit_chain_head FROM er
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA erp TO erp_app;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA erp TO erp_app;
 
+
+-- Pin search_path on every function in the schema (robust to callers' settings, and safe for SECURITY DEFINER)
+DO $$ DECLARE f record; BEGIN
+  FOR f IN SELECT p.oid::regprocedure AS sig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'erp' AND p.prokind = 'f' LOOP
+    EXECUTE format('ALTER FUNCTION %s SET search_path = erp, public', f.sig);
+  END LOOP;
+END $$;
+
 -- =====================================================================
 -- 13. Reference data
 -- =====================================================================

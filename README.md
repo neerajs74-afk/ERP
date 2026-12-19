@@ -5,7 +5,7 @@ Requirements: `BRD_ERP_01` (product owner: Neeraj). Work is tracked on the ERP b
 
 ## Status
 
-**Phase 0 — Ledger Core (in progress).** A tenant can set up its structure, post balanced journals under
+**Phase 0 — Ledger Core (in progress).** Production sign-in is in place. A tenant can set up its structure, post balanced journals under
 maker-checker, reverse them, load and lock opening balances, and produce a trial balance. Rules are specified in
 the *ERP FICO core addendum* (decisions of 19 Dec 2026).
 
@@ -24,15 +24,32 @@ the *ERP FICO core addendum* (decisions of 19 Dec 2026).
 ```bash
 createdb erp
 psql -d erp -f db/migrations/0001_ledger_core.sql
+psql -d erp -f db/migrations/0002_auth.sql
 psql -d erp -f db/seed/0001_synthetic_abg.sql
 cd api && npm install
-DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev
+DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev   # or AUTH_MODE=session MFA_KEY=... COOKIE_SECURE=false
 # second terminal
 cd frontend && npm install && npm run dev     # http://localhost:5173, pick a synthetic user to sign in
 ```
 
-Phase 0 uses development sign-in: send `X-Tenant-Id` and `X-User-Id` headers (seeded IDs are in
-`db/seed/0001_synthetic_abg.sql`). Production sign-in replaces it before any real data is loaded.
+## Sign-in
+
+`AUTH_MODE=session` (the default) is production sign-in:
+
+- Email and password (scrypt hashes, at least 12 characters, not containing the email name).
+- Authenticator-app code (TOTP) required for Super Admin, Finance Controller and Senior Approver, or any user flagged.
+  Secrets are encrypted with `MFA_KEY` (32 random bytes, base64) and never written to the audit trail.
+- httpOnly, SameSite=Strict session cookie; 12-hour absolute and 30-minute idle limits (`SESSION_HOURS`,
+  `SESSION_IDLE_MINUTES`). State-changing calls must send `X-ERP-Request: 1`.
+- 5 failed attempts lock the account for 15 minutes. Every sign-in, failure, enrolment and password change is
+  in the hash-chained audit trail.
+- No self-registration: a Super Admin issues a one-time invite (72 h) or reset (2 h) link from **Users** (SU01).
+  The tenant always comes from the session, never from the request.
+
+`AUTH_MODE=dev` is for local work with the synthetic tenant only: pick a user on the sign-in screen, or send
+`X-Tenant-Id` and `X-User-Id` headers. Never run dev mode against real data.
+
+Single sign-on (Microsoft Entra ID or Google per tenant) can be added on top later.
 
 ## API (v1)
 
@@ -43,6 +60,9 @@ Phase 0 uses development sign-in: send `X-Tenant-Id` and `X-User-Id` headers (se
 | GET | `/api/v1/lookups?le=` | Accounts, business places, profit and cost centres, partners for entry screens |
 | GET | `/api/v1/journals?le=&status=&inbox=1` | Journal list; `inbox=1` = submitted by others |
 | GET | `/api/v1/dev/users?tenant=` | Dev sign-in only (refused unless AUTH_MODE=dev) |
+| POST | `/api/v1/auth/login` · `/auth/mfa/enroll` · `/auth/mfa/verify` · `/auth/logout` | Sign-in steps |
+| POST | `/api/v1/auth/setup` | Set a password from a one-time link |
+| GET / POST | `/api/v1/admin/users[/:id/setup-link]` | Users; issue invite or reset link (Super Admin) |
 | GET | `/api/v1/legal-entities` | Legal entities of the tenant |
 | GET | `/api/v1/accounts?le=XYZL` | Chart of accounts with LE settings |
 | POST | `/api/v1/journals` | Create a draft journal (JV or OB) using codes |
@@ -62,6 +82,7 @@ Rule violations return HTTP 422 with a code such as `ERP-FI-001` (unbalanced) or
 
 ```bash
 psql -d erp_test -f db/tests/0001_ledger_core_smoke.sql   # 32 database checks
-cd api && npm test                                        # 16 API tests
-cd frontend && node e2e/flow.cjs                           # browser walk-through (API + preview running)
+cd api && npm test                                        # 26 API tests (ledger + sign-in)
+cd frontend && node e2e/flow.cjs                          # ledger walk-through in Chrome (dev mode)
+cd frontend && node e2e/signin.cjs                        # sign-in walk-through in Chrome (session mode)
 ```

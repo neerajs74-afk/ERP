@@ -1,5 +1,5 @@
 import { Controller, ForbiddenException, Get, Query, UseGuards } from '@nestjs/common';
-import { AuthGuard, Ctx } from './context';
+import { AuthGuard, Ctx, authMode } from './context';
 import { Db, RequestContext } from './db';
 
 /** Who am I, and what may I do in each LE. */
@@ -56,7 +56,7 @@ export class DevController {
 
   @Get('users')
   async users(@Query('tenant') tenant: string) {
-    if ((process.env.AUTH_MODE ?? 'dev') !== 'dev') throw new ForbiddenException();
+    if (authMode() !== 'dev') throw new ForbiddenException({ code: 'ERP-AUTH-031', message: 'Dev sign-in is disabled' });
     if (!/^[0-9a-f-]{36}$/i.test(tenant ?? '')) return [];
     const c = await this.db.pool.connect();
     try {

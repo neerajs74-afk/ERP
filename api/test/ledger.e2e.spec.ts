@@ -29,6 +29,7 @@ const line = (accountCode: string, dc: 'D' | 'C', amount: number, extra: Record<
 beforeAll(async () => {
   psql(`-c "DROP DATABASE IF EXISTS ${DB}" -c "CREATE DATABASE ${DB}"`);
   psql(`-d ${DB} -f ${root}/db/migrations/0001_ledger_core.sql`);
+  psql(`-d ${DB} -f ${root}/db/migrations/0002_auth.sql`);
   psql(`-d ${DB} -f ${root}/db/seed/0001_synthetic_abg.sql`);
   process.env.DATABASE_URL = `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`;
   process.env.AUTH_MODE = 'dev';

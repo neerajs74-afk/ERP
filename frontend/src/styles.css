@@ -139,3 +139,13 @@ h1 .mono { font-size: 18px; }
 .user-pick:hover { border-color: var(--accent); background: #f5f8ff; }
 .user-pick span { font-size: 12px; color: var(--muted); text-transform: capitalize; }
 .nowrap, .grid td.nowrap { white-space: nowrap; }
+
+.signin-title { font-size: 17px; font-weight: 600; margin: 14px 0 6px; }
+.stack { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.btn.block { width: 100%; justify-content: center; margin-top: 4px; }
+.enroll { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 12px 0; }
+.secret { font-size: 14px; letter-spacing: 1px; background: #f2f4f7; padding: 6px 10px; border-radius: var(--radius); }
+.otp { font-size: 22px; letter-spacing: 8px; text-align: center; font-family: ui-monospace, Menlo, monospace; }
+.copy-row { display: flex; gap: 8px; margin-top: 8px; }
+.copy-row input { flex: 1; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.dev-flag { margin-top: 8px; font-size: 11px; color: #f5c451; border: 1px solid #f5c45155; border-radius: 4px; padding: 2px 6px; display: inline-block; }

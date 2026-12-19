@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api, loadSession, saveSession } from './api'
+import { api, loadSession, saveSession, setAuthMode } from './api'
+import { EnrollMfa, Login, SetPassword, Users, VerifyMfa } from './auth'
 import { Inbox, JournalEntry, JournalList, JournalView } from './journals'
 import { BpLedger, Periods, TrialBalance } from './reports'
 import './styles.css'
@@ -16,6 +17,7 @@ export const TCODES = {
   FBL1N: { to: '#/bp?role=vendor', label: 'Vendor line items' },
   FBL5N: { to: '#/bp?role=customer', label: 'Customer line items' },
   OB52: { to: '#/periods', label: 'Open and close posting periods' },
+  SU01: { to: '#/users', label: 'Users and setup links' },
 }
 
 const NAV = [
@@ -94,30 +96,51 @@ function TcodeSearch() {
 }
 
 export default function App() {
+  const [mode, setMode] = useState(null)            // 'session' | 'dev'
+  const [stage, setStage] = useState('checking')    // checking | login | enroll | mfa | ready
   const [session, setSession] = useState(loadSession)
   const [me, setMe] = useState(null)
   const [le, setLe] = useState(() => loadSession()?.le || null)
   const [error, setError] = useState(null)
   const { path, query } = useHash()
 
-  const signIn = (s) => { saveSession(s); setSession(s); window.location.hash = '/journals' }
-  const signOut = () => { saveSession(null); setSession(null); setMe(null) }
+  useEffect(() => {
+    api('/auth/mode').then((m) => { setAuthMode(m.mode); setMode(m.mode) }).catch((e) => setError(e.message))
+  }, [])
+
+  const loadMe = () => api('/me').then((m) => {
+    setMe(m); setStage('ready')
+    const codes = m.roles.map((r) => r.le_code)
+    setLe((cur) => (cur && codes.includes(cur) ? cur : codes[0] || null))
+  }).catch((e) => {
+    if (e.status === 401) { setMe(null); setStage(e.next === 'enroll' ? 'enroll' : e.next === 'mfa' ? 'mfa' : 'login') }
+    else setError(e.message)
+  })
 
   useEffect(() => {
-    if (!session) return
-    api('/me').then((m) => {
-      setMe(m)
-      const codes = m.roles.map((r) => r.le_code)
-      if (!le || !codes.includes(le)) setLe(codes[0] || null)
-    }).catch((e) => { setError(e.message); if (e.status === 401) signOut() })
-  }, [session]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!mode) return
+    if (mode === 'dev' && !session) { setStage('login'); return }
+    loadMe()
+  }, [mode, session]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { if (session && le) saveSession({ ...session, le }) }, [le]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (le) saveSession({ ...(loadSession() || {}), le }) }, [le])
+
+  const devSignIn = (s) => { saveSession(s); setSession(s); window.location.hash = '/journals' }
+  const signOut = async () => {
+    if (mode === 'session') await api('/auth/logout', { method: 'POST' }).catch(() => undefined)
+    saveSession(null); setSession(null); setMe(null); setStage('login')
+  }
+  const afterLogin = (next) => { if (next === 'done') loadMe(); else setStage(next) }
 
   const rolesHere = useMemo(() => me?.roles.find((r) => r.le_code === le)?.roles || [], [me, le])
   const can = useCallback((...rs) => rs.some((r) => rolesHere.includes(r)), [rolesHere])
+  const isSuperAdmin = !!me?.roles.some((r) => r.roles.includes('super_admin'))
 
-  if (!session) return <SignIn onSignIn={signIn} />
+  if (path === '/setup') return <SetPassword token={query.get('token') || ''} />
+  if (!mode || stage === 'checking') return <div className="loading">{error || 'Loading…'}</div>
+  if (stage === 'login') return mode === 'dev' ? <SignIn onSignIn={devSignIn} /> : <Login onNext={afterLogin} />
+  if (stage === 'enroll') return <EnrollMfa onDone={loadMe} onCancel={signOut} />
+  if (stage === 'mfa') return <VerifyMfa onDone={loadMe} onCancel={signOut} />
   if (!me) return <div className="loading">{error || 'Loading…'}</div>
 
   const leInfo = me.roles.find((r) => r.le_code === le)
@@ -129,6 +152,7 @@ export default function App() {
   else if (path === '/tb') page = <TrialBalance ctx={ctx} />
   else if (path === '/bp') page = <BpLedger ctx={ctx} role={query.get('role')} />
   else if (path === '/periods') page = <Periods ctx={ctx} />
+  else if (path === '/users') page = <Users ctx={ctx} />
   else page = <JournalList ctx={ctx} status={query.get('status')} />
 
   return (
@@ -136,7 +160,7 @@ export default function App() {
       <aside className="side">
         <div className="brand">ERP <span>Ledger Core</span></div>
         <nav>
-          {NAV.map((n) => (
+          {[...NAV, ...(isSuperAdmin ? [{ to: '#/users', label: 'Users', tcode: 'SU01' }] : [])].map((n) => (
             <a key={n.to} href={n.to} className={'#' + path === n.to ? 'active' : ''}>
               <span>{n.label}</span><kbd>{n.tcode}</kbd>
             </a>
@@ -145,6 +169,7 @@ export default function App() {
         <div className="side-foot">
           <div className="muted small">{me.tenant_name}</div>
           <div className="muted small">Group currency {me.group_currency}</div>
+          {mode === 'dev' && <div className="dev-flag">Dev sign-in</div>}
         </div>
       </aside>
       <div className="main">

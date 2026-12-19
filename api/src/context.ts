@@ -1,17 +1,42 @@
 import {
-  CanActivate, createParamDecorator, ExecutionContext, Injectable, UnauthorizedException,
+  CanActivate, createParamDecorator, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import { tokenHash } from './auth/crypto';
 import { Db, RequestContext } from './db';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export const COOKIE = 'erp_session';
+export const authMode = () => (process.env.AUTH_MODE ?? 'session') as 'session' | 'dev';
+export const idleMinutes = () => Number(process.env.SESSION_IDLE_MINUTES ?? 30);
+
+export function readCookie(req: any, name = COOKIE): string | null {
+  const raw: string = req.headers?.cookie ?? '';
+  for (const part of raw.split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === name) return decodeURIComponent(v.join('='));
+  }
+  return null;
+}
+
+export interface SessionRow { tenant_id: string; user_id: string; mfa_passed: boolean; needs_mfa: boolean; mfa_enrolled: boolean }
+
+/** Look up the caller's session. Runs through auth_check_session (no tenant known yet). */
+export async function findSession(db: Db, req: any): Promise<{ row: SessionRow; hash: Buffer } | null> {
+  const token = readCookie(req);
+  if (!token || token.length > 100) return null;
+  const hash = tokenHash(token);
+  const r = await db.pool.query('SELECT * FROM erp.auth_check_session($1, $2)', [hash, idleMinutes()]);
+  return r.rowCount === 1 ? { row: r.rows[0], hash } : null;
+}
+
 /**
- * Phase 0 authentication.
- * AUTH_MODE=dev: the caller names tenant and user in X-Tenant-Id / X-User-Id
- * headers (local development and the synthetic test tenant only).
- * Production sign-in (OIDC with MFA for admins, BRD B03) replaces this guard;
- * everything downstream only sees RequestContext.
+ * AUTH_MODE=session (default): an httpOnly session cookie set by /auth/login.
+ *   The tenant comes from the session, never from the request. Users who need
+ *   a second factor are refused until they pass it. State-changing requests
+ *   must carry X-ERP-Request (blocks cross-site form posts).
+ * AUTH_MODE=dev: X-Tenant-Id / X-User-Id headers, for local work and tests only.
  */
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -19,21 +44,31 @@ export class AuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest();
-    if ((process.env.AUTH_MODE ?? 'dev') !== 'dev') {
-      throw new UnauthorizedException('Production sign-in is not configured yet');
+    const requestId = req.header('x-request-id') ?? randomUUID();
+
+    if (authMode() === 'dev') {
+      const tenantId = req.header('x-tenant-id');
+      const userId = req.header('x-user-id');
+      if (!UUID.test(tenantId ?? '') || !UUID.test(userId ?? '')) {
+        throw new UnauthorizedException({ code: 'ERP-AUTH-000', message: 'X-Tenant-Id and X-User-Id headers are required' });
+      }
+      const ctx: RequestContext = { tenantId, userId, requestId, clientIp: req.ip };
+      const ok = await this.db.withContext(ctx, async (c) =>
+        (await c.query('SELECT 1 FROM app_user WHERE user_id = $1 AND active', [userId])).rowCount === 1);
+      if (!ok) throw new UnauthorizedException({ code: 'ERP-AUTH-000', message: 'Unknown or inactive user for this tenant' });
+      req.ctx = ctx;
+      return true;
     }
-    const tenantId = req.header('x-tenant-id');
-    const userId = req.header('x-user-id');
-    if (!UUID.test(tenantId ?? '') || !UUID.test(userId ?? '')) {
-      throw new UnauthorizedException('X-Tenant-Id and X-User-Id headers are required');
+
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.header('x-erp-request') !== '1') {
+      throw new ForbiddenException({ code: 'ERP-AUTH-030', message: 'Missing request header' });
     }
-    const ctx: RequestContext = {
-      tenantId, userId, requestId: req.header('x-request-id') ?? randomUUID(), clientIp: req.ip,
-    };
-    const ok = await this.db.withContext(ctx, async (c) =>
-      (await c.query('SELECT 1 FROM app_user WHERE user_id = $1 AND active', [userId])).rowCount === 1);
-    if (!ok) throw new UnauthorizedException('Unknown or inactive user for this tenant');
-    req.ctx = ctx;
+    const s = await findSession(this.db, req);
+    if (!s) throw new UnauthorizedException({ code: 'ERP-AUTH-004', message: 'Please sign in' });
+    if (s.row.needs_mfa && !s.row.mfa_passed) {
+      throw new UnauthorizedException({ code: 'ERP-AUTH-005', message: 'Second factor required', next: s.row.mfa_enrolled ? 'mfa' : 'enroll' });
+    }
+    req.ctx = { tenantId: s.row.tenant_id, userId: s.row.user_id, requestId, clientIp: req.ip } as RequestContext;
     return true;
   }
 }

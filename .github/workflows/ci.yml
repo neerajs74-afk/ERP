@@ -23,6 +23,7 @@ jobs:
         run: |
           psql -h localhost -U postgres -c "CREATE DATABASE erp_test"
           psql -h localhost -U postgres -d erp_test -v ON_ERROR_STOP=1 -q -f db/migrations/0001_ledger_core.sql
+          psql -h localhost -U postgres -d erp_test -v ON_ERROR_STOP=1 -q -f db/migrations/0002_auth.sql
           psql -h localhost -U postgres -d erp_test -q -f db/tests/0001_ledger_core_smoke.sql | tee smoke.txt
           grep -q "FAIL" smoke.txt && exit 1 || true
       - uses: actions/setup-node@v4

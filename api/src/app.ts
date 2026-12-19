@@ -7,6 +7,7 @@ import { ErrorFilter } from './errors';
 import { JournalsController } from './journals.controller';
 import { LedgerController } from './ledger.controller';
 import { DevController, SessionController } from './session.controller';
+import { AdminUsersController, AuthController } from './auth/auth.controller';
 
 // DATE columns come back as 'YYYY-MM-DD' strings, never JS Dates (no time-zone shifts).
 types.setTypeParser(1082, (v) => v);
@@ -22,7 +23,7 @@ class HealthController {
 }
 
 @Module({
-  controllers: [HealthController, SessionController, DevController, LedgerController, JournalsController],
+  controllers: [HealthController, AuthController, AdminUsersController, SessionController, DevController, LedgerController, JournalsController],
   providers: [Db],
 })
 export class AppModule {}

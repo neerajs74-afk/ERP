@@ -15,21 +15,32 @@ export class ApiError extends Error {
     this.status = status;
     this.code = body?.code;
     this.issues = body?.issues;
+    this.next = body?.next;
+    this.needTenant = body?.needTenant;
   }
 }
 
+// In session mode the httpOnly cookie carries identity; the browser sends it automatically.
+// In dev mode the chosen synthetic user goes in headers.
+let authMode = null;
+export const setAuthMode = (m) => { authMode = m };
+export const getAuthMode = () => authMode;
+
 export async function api(path, { method = 'GET', body, session } = {}) {
-  const s = session || loadSession();
+  const s = authMode === 'dev' ? (session || loadSession()) : null;
   const res = await fetch(`/api/v1${path}`, {
     method,
+    credentials: 'same-origin',
     headers: {
       'content-type': 'application/json',
-      ...(s ? { 'x-tenant-id': s.tenantId, 'x-user-id': s.userId } : {}),
+      'x-erp-request': '1',
+      ...(s && s.tenantId ? { 'x-tenant-id': s.tenantId, 'x-user-id': s.userId } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data = null;
+  try { data = text ? JSON.parse(text) : null } catch { data = { message: text } }
   if (!res.ok) throw new ApiError(res.status, data);
   return data;
 }
