@@ -144,14 +144,19 @@ export function SetPassword({ token }) {
   )
 }
 
-/** Super Admin: users, their roles and second-factor status; issue setup links. */
+/** User managers: users, roles per LE (with SoD checks), second-factor status, setup links; LE approval flow. */
 export function Users({ ctx }) {
   const [rows, setRows] = useState(null)
+  const [catalog, setCatalog] = useState(null)
   const [error, setError] = useState(null)
+  const [notice, setNotice] = useState(null)
   const [link, setLink] = useState(null)
-  useEffect(() => { api('/admin/users').then(setRows).catch(setError) }, [])
+  const [editing, setEditing] = useState(null)        // { user, le, roles: Set }
+  const load = () => Promise.all([api('/admin/users'), api('/admin/roles')]).then(([u, r]) => { setRows(u); setCatalog(r) }).catch(setError)
+  useEffect(() => { load() }, [])
+
   const issue = async (u, purpose) => {
-    setError(null); setLink(null)
+    setError(null); setLink(null); setNotice(null)
     try {
       const r = await api(`/admin/users/${u.user_id}/setup-link`, { method: 'POST', body: { purpose } })
       setLink(r.sent
@@ -159,10 +164,25 @@ export function Users({ ctx }) {
         : { user: u, url: `${window.location.origin}${window.location.pathname}#/setup?token=${r.token}`, hours: r.expiresInHours, purpose })
     } catch (e) { setError(e) }
   }
+  const startEdit = (u) => setEditing({ user: u, le: ctx.le, roles: new Set(u.roles.filter((r) => r.le === ctx.le).map((r) => r.role)) })
+  const toggle = (code) => setEditing((e) => { const n = new Set(e.roles); n.has(code) ? n.delete(code) : n.add(code); return { ...e, roles: n } })
+  const saveRoles = async () => {
+    setError(null); setNotice(null)
+    try {
+      const r = await api(`/admin/users/${editing.user.user_id}/roles`, { method: 'PUT', body: { le: editing.le, roles: [...editing.roles] } })
+      setNotice(r.warnings.length
+        ? { kind: 'warn', text: `Saved, with a segregation-of-duties warning: ${r.warnings.map((w) => w.reason).join('; ')}` }
+        : { kind: 'ok', text: `Roles saved for ${editing.user.display_name} in ${editing.le}.` })
+      setEditing(null); await load()
+    } catch (e) { setError(e) }
+  }
+
   return (
     <section>
       <div className="page-head"><h1>Users <small>{ctx.me.tenant_code} · SU01</small></h1></div>
+      {ctx.can('master.manage') && <ApprovalSettings ctx={ctx} />}
       <ErrorBox error={error} />
+      {notice && <div className={`alert ${notice.kind === 'ok' ? 'ok' : ''}`}>{notice.text}</div>}
       {link?.sent && (
         <div className="alert ok">
           {link.purpose === 'reset' ? 'Reset' : 'Invite'} link emailed to <b>{link.to}</b>. It works once and expires in {link.hours} hours.
@@ -177,6 +197,31 @@ export function Users({ ctx }) {
           </div>
         </div>
       )}
+      {editing && catalog && (
+        <div className="card">
+          <div className="ev-head">
+            <h3 className="h3">Roles of {editing.user.display_name} in
+              <select value={editing.le} onChange={(e) => setEditing({ ...editing, le: e.target.value,
+                roles: new Set(editing.user.roles.filter((r) => r.le === e.target.value).map((r) => r.role)) })}>
+                {ctx.me.roles.map((r) => <option key={r.le_code} value={r.le_code}>{r.le_code}</option>)}
+              </select>
+            </h3>
+            <span className="muted small">Conflicting combinations are refused; flagged ones are saved with a warning.</span>
+          </div>
+          <div className="role-grid">
+            {catalog.roles.map((r) => (
+              <label key={r.code} className={`role-pick ${editing.roles.has(r.code) ? 'on' : ''}`}>
+                <input type="checkbox" checked={editing.roles.has(r.code)} onChange={() => toggle(r.code)} />
+                <span><b>{r.name}</b><small>{r.permissions.join(', ')}</small></span>
+              </label>
+            ))}
+          </div>
+          <div className="actions end">
+            <button className="btn ghost" onClick={() => setEditing(null)}>Cancel</button>
+            <button className="btn primary" onClick={saveRoles}>Save roles</button>
+          </div>
+        </div>
+      )}
       {!rows ? <p className="muted">Loading…</p> : (
         <table className="grid">
           <thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>Second factor</th><th>Last sign-in</th><th></th></tr></thead>
@@ -184,10 +229,11 @@ export function Users({ ctx }) {
             {rows.map((u) => (
               <tr key={u.user_id}>
                 <td>{u.display_name}</td><td>{u.email}</td>
-                <td className="small">{u.roles.map((r) => `${r.le} ${r.role.replaceAll('_', ' ')}`).join(', ')}</td>
+                <td className="small">{u.roles.map((r) => `${r.le} ${r.role.replaceAll('_', ' ')}`).join(', ') || '—'}</td>
                 <td>{u.mfa_enrolled_at ? <span className="badge s-posted">Enrolled</span> : u.needs_mfa ? <span className="badge s-warn">Required, not set up</span> : <span className="muted">Not required</span>}</td>
                 <td className="nowrap">{u.last_login_at ? new Date(u.last_login_at).toLocaleString('en-IN') : '—'}</td>
                 <td className="nowrap">
+                  {u.user_id !== ctx.me.user_id && <button className="btn" onClick={() => startEdit(u)}>Roles</button>}{' '}
                   <button className="btn" onClick={() => issue(u, 'invite')}>Invite link</button>{' '}
                   <button className="btn ghost" onClick={() => issue(u, 'reset')}>Reset link</button>
                 </td>
@@ -197,5 +243,40 @@ export function Users({ ctx }) {
         </table>
       )}
     </section>
+  )
+}
+
+const MODES = {
+  direct: 'Direct: holders of "Accountant (posts directly)" post without a second person',
+  maker_checker: 'Maker-checker: every manual journal needs a second person',
+  tiered: 'Tiered: maker-checker, and a Finance Manager above the limit',
+}
+function ApprovalSettings({ ctx }) {
+  const [mode, setMode] = useState(ctx.approvalMode)
+  const [limit, setLimit] = useState(String(ctx.threshold))
+  const [msg, setMsg] = useState(null)
+  const save = async () => {
+    setMsg(null)
+    try {
+      await api(`/admin/legal-entities/${ctx.le}/approval`, { method: 'PUT', body: { mode, thresholdInr: mode === 'tiered' ? limit : undefined } })
+      setMsg({ ok: true, text: 'Approval flow saved.' }); ctx.reloadMe()
+    } catch (e) { setMsg({ ok: false, text: `${e.code || ''} ${e.message}` }) }
+  }
+  return (
+    <div className="card approval">
+      <h3 className="h3">Approval flow for {ctx.le}</h3>
+      <div className="actions">
+        <select value={mode} onChange={(e) => setMode(e.target.value)} aria-label="Approval flow">
+          {Object.entries(MODES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        {mode === 'tiered' && (
+          <label className="field inline"><span>Limit (INR)</span>
+            <input className="num" value={limit} onChange={(e) => setLimit(e.target.value.replace(/[^\d.]/g, ''))} style={{ width: 140 }} /></label>
+        )}
+        <button className="btn" onClick={save}>Save</button>
+        {msg && <span className={msg.ok ? 'ok-text' : 'bad-text'}>{msg.text}</span>}
+      </div>
+      <p className="muted small">Opening balances and their corrections always need a second person, whatever the flow.</p>
+    </div>
   )
 }

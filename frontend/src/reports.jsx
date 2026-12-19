@@ -27,13 +27,13 @@ export function TrialBalance({ ctx }) {
       {!tb ? <p className="muted">Loading…</p> : !tb.rows.length ? <p className="empty">No postings in FY {fyLabel(fy)}.</p> : (
         <>
           <div className={`alert ${balanced ? 'ok' : 'error'}`}>
-            {balanced ? `Balanced in INR and ${ctx.groupCurrency}.` : 'Out of balance. Check the audit trail and report this.'}
+            {balanced ? (ctx.showGroup ? `Balanced in INR and ${ctx.groupCurrency}.` : 'Balanced.') : 'Out of balance. Check the audit trail and report this.'}
           </div>
           <table className="grid">
             <thead><tr>
               <th>Account</th><th>Name</th><th>Type</th>
               <th className="num">Debit (INR)</th><th className="num">Credit (INR)</th>
-              <th className="num">Balance (INR)</th><th className="num">Balance ({ctx.groupCurrency})</th>
+              <th className="num">Balance (INR)</th>{ctx.showGroup && <th className="num">Balance ({ctx.groupCurrency})</th>}
             </tr></thead>
             <tbody>
               {tb.rows.map((r) => (
@@ -41,7 +41,7 @@ export function TrialBalance({ ctx }) {
                   <td className="mono">{r.account_code}</td><td>{r.account_name}</td><td className="muted">{r.acct_type}</td>
                   <td className="num">{fmtInr(r.debit_inr)}</td><td className="num">{fmtInr(r.credit_inr)}</td>
                   <td className={`num ${Number(r.balance_inr) < 0 ? 'cr' : ''}`}>{fmtInr(r.balance_inr)}</td>
-                  <td className="num muted">{fmtAmt(r.balance_group, ctx.groupCurrency)}</td>
+                  {ctx.showGroup && <td className="num muted">{fmtAmt(r.balance_group, ctx.groupCurrency)}</td>}
                 </tr>
               ))}
             </tbody>
@@ -50,7 +50,7 @@ export function TrialBalance({ ctx }) {
               <td className="num"><b>{fmtInr(tb.totals.debit_inr)}</b></td>
               <td className="num"><b>{fmtInr(tb.totals.credit_inr)}</b></td>
               <td className="num"><b>{fmtInr(tb.totals.balance_inr)}</b></td>
-              <td className="num"><b>{fmtAmt(tb.totals.balance_group, ctx.groupCurrency)}</b></td>
+              {ctx.showGroup && <td className="num"><b>{fmtAmt(tb.totals.balance_group, ctx.groupCurrency)}</b></td>}
             </tr></tfoot>
           </table>
           <p className="muted small">Debit balances positive, credit balances negative.</p>
@@ -117,7 +117,7 @@ export function Periods({ ctx }) {
   const [busy, setBusy] = useState(false)
   const load = () => api(`/periods/${ctx.le}/${fy}`).then(setRows).catch(setError)
   useEffect(() => { setRows(null); load() }, [ctx.le, fy]) // eslint-disable-line react-hooks/exhaustive-deps
-  const canChange = ctx.can('finance_controller', 'super_admin')
+  const canChange = ctx.can('period.manage', 'period.reopen')
 
   const toggle = async (period, group, open) => {
     let reason
@@ -139,7 +139,7 @@ export function Periods({ ctx }) {
           </select>
         </div>
       </div>
-      {!canChange && <div className="alert">Only the Finance Controller opens and closes periods; only a Super Admin reopens a closed one.</div>}
+      {!canChange && <div className="alert">Opening and closing periods needs period.manage; reopening a closed one needs period.reopen.</div>}
       <ErrorBox error={error} />
       {!rows ? <p className="muted">Loading…</p> : !rows.length ? <p className="empty">FY {fyLabel(fy)} is not set up for {ctx.le}.</p> : (
         <table className="grid periods">

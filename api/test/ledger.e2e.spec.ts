@@ -30,6 +30,7 @@ beforeAll(async () => {
   psql(`-c "DROP DATABASE IF EXISTS ${DB}" -c "CREATE DATABASE ${DB}"`);
   psql(`-d ${DB} -f ${root}/db/migrations/0001_ledger_core.sql`);
   psql(`-d ${DB} -f ${root}/db/migrations/0002_auth.sql`);
+  psql(`-d ${DB} -f ${root}/db/migrations/0003_permissions_numbering_evidence.sql`);
   psql(`-d ${DB} -f ${root}/db/seed/0001_synthetic_abg.sql`);
   process.env.DATABASE_URL = `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`;
   process.env.AUTH_MODE = 'dev';
@@ -86,7 +87,9 @@ describe('Ledger Core API', () => {
     expect(ok.body.status).toBe('posted');
     expect(ok.body.doc_number).toBe('JV/XYZL/2026-27/000001');
     expect(ok.body.lines[0].segment_code).toBe('ADMN');
-    expect(ok.body.lines[0].amount_group).toBe('526.32');   // 45000 x 0.011696 (Dec rate)
+    expect(ok.body.lines[0].amount_group).toBe('45000.00');   // group currency is INR
+    expect(ok.body.doc_prefix).toBe('JV/XYZL/2026-27/');
+    expect(ok.body.doc_seq).toBe('1');
   });
 
   it('returns rule codes for broken journals', async () => {
@@ -137,7 +140,7 @@ describe('Ledger Core API', () => {
     expect(again.body.code).toBe('ERP-FI-031');
   });
 
-  it('produces a trial balance that nets to zero in INR and USD', async () => {
+  it('produces a trial balance that nets to zero in INR (local and group)', async () => {
     const tb = await http().get('/api/v1/reports/trial-balance?le=XYZL&fy=2026').set(as(U.fc)).expect(200);
     expect(tb.body.totals.balance_inr).toBe('0.00');
     expect(tb.body.totals.balance_group).toBe('0.00');
@@ -178,7 +181,10 @@ describe('Session and lookups', () => {
   it('returns me with roles per LE', async () => {
     const me = await http().get('/api/v1/me').set(as(U.senior)).expect(200);
     expect(me.body.tenant_code).toBe('ABG');
-    expect(me.body.roles.find((r: any) => r.le_code === 'XYZL').roles).toEqual(['finance_manager']);
+    const xyz = me.body.roles.find((r: any) => r.le_code === 'XYZL');
+    expect(xyz.roles).toEqual(['finance_manager']);
+    expect(xyz.permissions).toContain('journal.approve_above_limit');
+    expect(xyz.approval_mode).toBe('tiered');
   });
   it('returns lookups without the OB clearing account', async () => {
     const l = await http().get('/api/v1/lookups?le=XYZL').set(as(U.maker)).expect(200);

@@ -45,6 +45,27 @@ export async function api(path, { method = 'GET', body, session } = {}) {
   return data;
 }
 
+/** Download a file from the API (cookies or dev headers) and hand it to the browser. */
+export async function apiDownload(path, fileName) {
+  const s = authMode === 'dev' ? loadSession() : null
+  const res = await fetch(`/api/v1${path}`, {
+    credentials: 'same-origin',
+    headers: s && s.tenantId ? { 'x-tenant-id': s.tenantId, 'x-user-id': s.userId } : {},
+  })
+  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null))
+  const url = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a'); a.href = url; a.download = fileName; a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 10000)
+}
+
+/** Read a File as base64 (no data: prefix). */
+export const fileToBase64 = (file) => new Promise((resolve, reject) => {
+  const r = new FileReader()
+  r.onload = () => resolve(String(r.result).split(',')[1] || '')
+  r.onerror = () => reject(r.error)
+  r.readAsDataURL(file)
+})
+
 // Formatting helpers (Indian digit grouping for INR)
 const inr = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const intl = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

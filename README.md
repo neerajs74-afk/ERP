@@ -25,12 +25,30 @@ the *ERP FICO core addendum* (decisions of 19 Dec 2026).
 createdb erp
 psql -d erp -f db/migrations/0001_ledger_core.sql
 psql -d erp -f db/migrations/0002_auth.sql
+psql -d erp -f db/migrations/0003_permissions_numbering_evidence.sql
 psql -d erp -f db/seed/0001_synthetic_abg.sql
 cd api && npm install
 DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev   # or AUTH_MODE=session MFA_KEY=... COOKIE_SECURE=false
 # second terminal
 cd frontend && npm install && npm run dev     # http://localhost:5173, pick a synthetic user to sign in
 ```
+
+## Controls (decisions of 19 Dec 2026)
+
+- **Roles are sets of permissions** (`journal.view/create/edit/delete/approve/approve_above_limit/post_direct/reverse`,
+  `period.manage/reopen`, `migration.manage`, `master.manage`, `user.manage`, `report.view`). Default roles per tenant:
+  Viewer, Accountant, Accountant (posts directly), Approver, Finance Manager, Finance Controller, Super Admin.
+- **Approval flow per LE**: `direct` (small organisations: holders of `journal.post_direct` post without a second person),
+  `maker_checker`, or `tiered` (above the LE limit a Finance Manager approves). Opening balances and corrections always
+  need a second person.
+- **Segregation of duties**: conflicting permission pairs are refused (e.g. `user.manage` + `journal.approve`) or saved
+  with an audited warning (e.g. `journal.post_direct` + `journal.approve`). Nobody can change their own roles.
+- **Document numbers** are stored as display number, prefix and running serial (`JV/XYZL/2026-27/` + `184`).
+  GST series are held to 16 characters (CGST Rule 46(b)).
+- **Currency**: local and group currency are INR to start; foreign-currency documents convert at the periodic rate.
+- **Opening balances** lock only on an exact match with the uploaded legacy trial balance. After the lock they are never
+  changed: an OC correction references the OB document, states a reason, carries evidence files (append-only, SHA-256)
+  and is approved by a second person.
 
 ## Sign-in
 
@@ -94,8 +112,10 @@ Rule violations return HTTP 422 with a code such as `ERP-FI-001` (unbalanced) or
 ## Tests
 
 ```bash
-psql -d erp_test -f db/tests/0001_ledger_core_smoke.sql   # 32 database checks
-cd api && npm test                                        # 31 API tests (ledger, sign-in, email)
+psql -d erp_test -f db/tests/0001_ledger_core_smoke.sql   # 32 database checks (fresh DB, migrations only)
+psql -d erp_t3 -f db/tests/0003_permissions_evidence_smoke.sql  # 27 checks (fresh DB, migrations + seed)
+cd api && npm test                                        # 38 API tests (ledger, sign-in, email, permissions, migration)
 cd frontend && node e2e/flow.cjs                          # ledger walk-through in Chrome (dev mode)
 cd frontend && node e2e/signin.cjs                        # sign-in walk-through in Chrome (session mode)
+cd frontend && node e2e/controls.cjs                      # approval modes, SoD, evidenced OB correction (dev mode)
 ```

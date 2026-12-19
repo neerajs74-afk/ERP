@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, fmtAmt, fmtInr, sum2, today } from './api'
+import { api, apiDownload, fileToBase64, fmtAmt, fmtInr, sum2, today } from './api'
 
 export function StatusBadge({ status, reversed }) {
   return (
@@ -76,12 +76,30 @@ export function JournalList({ ctx, status }) {
 const blankLine = () => ({ accountCode: '', dc: 'D', amount: '', businessPlaceCode: '', profitCentreCode: '',
   costCentreCode: '', bpKey: '', dueDate: '', text: '' })
 
-export function JournalEntry({ ctx }) {
+export function JournalEntry({ ctx, query, editId }) {
   const [lk, setLk] = useState(null)
   const [head, setHead] = useState({ docDate: today(), postingDate: today(), currency: 'INR', reference: '', headerText: '' })
   const [lines, setLines] = useState([blankLine(), blankLine()])
+  const [docType, setDocType] = useState(query?.get('type') === 'OC' ? 'OC' : 'JV')
+  const [corrects, setCorrects] = useState(query?.get('corrects') || null)
+  const [correctsNo, setCorrectsNo] = useState(query?.get('ob') || null)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
+
+  // Edit an own draft or rejected journal: load it into the form
+  useEffect(() => {
+    if (!editId) return
+    api(`/journals/${editId}`).then((d) => {
+      setDocType(d.doc_type); setCorrects(d.corrects_doc); setCorrectsNo(d.corrects_doc_number)
+      setHead({ docDate: d.doc_date, postingDate: d.posting_date, currency: d.doc_currency, reference: d.reference || '', headerText: d.header_text || '' })
+      setLines(d.lines.map((l) => ({
+        accountCode: l.account_code, dc: l.dc, amount: l.amount_doc, businessPlaceCode: l.business_place_code,
+        profitCentreCode: l.profit_centre_code, costCentreCode: l.cost_centre_code || '', bpKey: l.bp_code ? `${l.bp_code}|${l.bp_role}` : '',
+        dueDate: l.due_date || '', text: l.line_text || '',
+      })))
+    }).catch(setError)
+  }, [editId])
+  const directPost = docType === 'JV' && ctx.approvalMode === 'direct' && ctx.can('journal.post_direct')
 
   useEffect(() => {
     api(`/lookups?le=${ctx.le}`).then((l) => {
@@ -125,7 +143,7 @@ export function JournalEntry({ ctx }) {
     setBusy(true); setError(null)
     try {
       const body = {
-        leCode: ctx.le, docType: 'JV', ...head,
+        leCode: ctx.le, docType, correctsDocId: docType === 'OC' ? corrects : undefined, ...head,
         reference: head.reference || undefined, headerText: head.headerText || undefined,
         lines: lines.filter((l) => l.accountCode || l.amount).map((l) => {
           const [bpCode, bpRole] = l.bpKey ? l.bpKey.split('|') : []
@@ -136,8 +154,8 @@ export function JournalEntry({ ctx }) {
           }
         }),
       }
-      const d = await api('/journals', { method: 'POST', body })
-      if (submit) {
+      const d = editId ? await api(`/journals/${editId}`, { method: 'PUT', body }) : await api('/journals', { method: 'POST', body })
+      if (submit && docType !== 'OC') {
         try { await api(`/journals/${d.doc_id}/submit`, { method: 'POST' }) }
         catch (e) { window.location.hash = `/journal/${d.doc_id}?err=${encodeURIComponent(`${e.code || ''} ${e.message}`)}`; return }
       }
@@ -149,8 +167,15 @@ export function JournalEntry({ ctx }) {
   return (
     <section>
       <div className="page-head">
-        <h1>New journal <small>{ctx.le} · FB50</small></h1>
+        <h1>{editId ? 'Edit journal' : docType === 'OC' ? 'Opening balance correction' : 'New journal'} <small>{ctx.le} · {docType === 'OC' ? 'OC' : 'FB50'}</small></h1>
       </div>
+      {docType === 'OC' && (
+        <div className="alert">
+          Corrects <b className="mono">{correctsNo || 'an opening balance document'}</b>. The opening balance itself is never changed:
+          this document posts the difference in the current open period. State the reason in the header text, save the draft,
+          then attach the evidence (statement, confirmation, working) and submit. A second person must approve it.
+        </div>
+      )}
       <div className="card head-form">
         <label className="field"><span>Document date</span>
           <input type="date" value={head.docDate} onChange={(e) => setHead({ ...head, docDate: e.target.value })} /></label>
@@ -243,10 +268,18 @@ export function JournalEntry({ ctx }) {
       <ErrorBox error={error} />
       <div className="actions end">
         <a className="btn ghost" href="#/journals">Cancel</a>
-        <button className="btn" disabled={busy} onClick={() => save(false)}>Save draft</button>
-        <button className="btn primary" disabled={busy || !!diff || debit === '0.00'} onClick={() => save(true)}>Save and submit for approval</button>
+        <button className="btn" disabled={busy} onClick={() => save(false)}>{docType === 'OC' ? 'Save draft and add evidence' : 'Save draft'}</button>
+        {docType !== 'OC' && (
+          <button className="btn primary" disabled={busy || !!diff || debit === '0.00'} onClick={() => save(true)}>
+            {directPost ? 'Save and post' : 'Save and submit for approval'}
+          </button>
+        )}
       </div>
-      <p className="muted small">The journal gets its number only when a checker approves it. Journals above INR {fmtInr(ctx.threshold)} in this LE need a Finance Manager.</p>
+      <p className="muted small">
+        {directPost ? 'This LE posts directly: your journal gets its number as soon as you post it.'
+          : ctx.approvalMode === 'tiered' ? `The journal gets its number when a checker approves it. Journals above INR ${fmtInr(ctx.threshold)} need a Finance Manager.`
+          : 'The journal gets its number when a checker approves it.'}
+      </p>
     </section>
   )
 }
@@ -276,13 +309,16 @@ export function JournalView({ ctx, id }) {
 
   if (!doc) return <div><ErrorBox error={error} /><p className="muted">Loading…</p></div>
   const mine = doc.created_by === ctx.me.user_id
-  const canSubmit = ['draft', 'rejected'].includes(doc.status) && ctx.can('accountant', 'approver', 'finance_manager', 'finance_controller')
+  const editable = ['draft', 'rejected'].includes(doc.status) && mine
+  const isMigration = ['OB', 'OC'].includes(doc.doc_type)
+  const canSubmit = editable && (isMigration ? ctx.can('migration.manage') : ctx.can('journal.create'))
   const totalInr = Number(sum2(doc.lines.filter((l) => l.dc === 'D').map((l) => l.amount_local)))
-  const needsSenior = totalInr > ctx.threshold
-  const canApprove = doc.status === 'submitted' && !mine &&
-    (needsSenior ? ctx.can('finance_manager') : ctx.can('approver', 'finance_manager'))
-  const blockedBySize = doc.status === 'submitted' && !mine && needsSenior && ctx.can('approver') && !ctx.can('finance_manager')
-  const canReverse = doc.status === 'posted' && doc.doc_type === 'JV' && !doc.reversed_by && ctx.can('approver', 'finance_manager', 'finance_controller')
+  const needsSenior = doc.approval_mode === 'tiered' && totalInr > ctx.threshold
+  const canApprove = doc.status === 'submitted' && !mine && ctx.can('journal.approve') && (!needsSenior || ctx.can('journal.approve_above_limit'))
+  const blockedBySize = doc.status === 'submitted' && !mine && needsSenior && ctx.can('journal.approve') && !ctx.can('journal.approve_above_limit')
+  const canReverse = doc.status === 'posted' && doc.doc_type === 'JV' && !doc.reversed_by && ctx.can('journal.reverse')
+  const canCorrect = doc.status === 'posted' && doc.doc_type === 'OB' && doc.migration_locked && ctx.can('migration.manage')
+  const directPost = doc.doc_type === 'JV' && doc.approval_mode === 'direct' && ctx.can('journal.post_direct')
   const debit = sum2(doc.lines.filter((l) => l.dc === 'D').map((l) => l.amount_doc))
   const credit = sum2(doc.lines.filter((l) => l.dc === 'C').map((l) => l.amount_doc))
 
@@ -308,13 +344,15 @@ export function JournalView({ ctx, id }) {
         {doc.approval_note && <div className="wide"><span>Checker note</span>{doc.approval_note}</div>}
         {doc.reverses_doc && <div className="wide"><span>Reverses</span><a href={`#/journal/${doc.reverses_doc}`}>{doc.reference}</a></div>}
         {doc.reversed_by && <div className="wide"><span>Reversed by</span><a href={`#/journal/${doc.reversed_by}`}>open reversal</a></div>}
+        {doc.corrects_doc && <div className="wide"><span>Corrects opening balance</span><a href={`#/journal/${doc.corrects_doc}`} className="mono">{doc.corrects_doc_number}</a></div>}
+        {doc.doc_number && <div><span>Prefix · serial</span><span className="mono">{doc.doc_prefix} · {doc.doc_seq}</span></div>}
       </div>
 
       <table className="grid">
         <thead><tr>
           <th>#</th><th>Account</th><th>Business place</th><th>Profit centre</th><th>Segment</th><th>Cost centre</th>
           <th>Partner</th><th>Due</th><th className="num">Debit ({doc.doc_currency})</th><th className="num">Credit ({doc.doc_currency})</th>
-          <th className="num">INR</th><th className="num">{ctx.groupCurrency}</th>
+          {doc.doc_currency !== 'INR' && <th className="num">INR</th>}{ctx.showGroup && <th className="num">{ctx.groupCurrency}</th>}
         </tr></thead>
         <tbody>
           {doc.lines.map((l) => (
@@ -325,8 +363,8 @@ export function JournalView({ ctx, id }) {
               <td>{l.cost_centre_code}</td><td>{l.bp_code && `${l.bp_code} (${l.bp_role})`}</td><td className="nowrap">{l.due_date}</td>
               <td className="num">{l.dc === 'D' ? fmtAmt(l.amount_doc, doc.doc_currency) : ''}</td>
               <td className="num">{l.dc === 'C' ? fmtAmt(l.amount_doc, doc.doc_currency) : ''}</td>
-              <td className="num muted">{fmtInr(l.amount_local)}</td>
-              <td className="num muted">{fmtAmt(l.amount_group, ctx.groupCurrency)}</td>
+              {doc.doc_currency !== 'INR' && <td className="num muted">{fmtInr(l.amount_local)}</td>}
+              {ctx.showGroup && <td className="num muted">{fmtAmt(l.amount_group, ctx.groupCurrency)}</td>}
             </tr>
           ))}
         </tbody>
@@ -334,18 +372,33 @@ export function JournalView({ ctx, id }) {
           <td colSpan={8} />
           <td className="num"><b>{fmtAmt(debit, doc.doc_currency)}</b></td>
           <td className="num"><b>{fmtAmt(credit, doc.doc_currency)}</b></td>
-          <td colSpan={2} />
+          {(doc.doc_currency !== 'INR' || ctx.showGroup) && <td colSpan={(doc.doc_currency !== 'INR' ? 1 : 0) + (ctx.showGroup ? 1 : 0)} />}
         </tr></tfoot>
       </table>
 
       <ErrorBox error={error} />
 
-      {(canSubmit || canApprove || canReverse) && (
+      <Evidence ctx={ctx} doc={doc} onChange={load} />
+
+      {(canSubmit || editable || canApprove || canReverse || canCorrect) && (
         <div className="card act-panel">
-          {canSubmit && (
+          {editable && (
             <div className="actions">
-              <span className="muted">Ready? Submitting runs every posting check and sends it to a checker.</span>
-              <button className="btn primary" disabled={busy} onClick={() => act('submit')}>Submit for approval</button>
+              <a className="btn" href={`#/journal/${doc.doc_id}/edit`}>Edit</a>
+              <button className="btn ghost" disabled={busy} onClick={() => { if (window.confirm('Discard this journal? It stays on record as discarded.')) act('discard') }}>Discard</button>
+              {canSubmit && <span className="grow" />}
+              {canSubmit && (
+                <>
+                  <span className="muted">{directPost ? 'Posting runs every check and numbers the journal.' : 'Submitting runs every check and sends it to a checker.'}</span>
+                  <button className="btn primary" disabled={busy} onClick={() => act('submit')}>{directPost ? 'Post' : 'Submit for approval'}</button>
+                </>
+              )}
+            </div>
+          )}
+          {canCorrect && (
+            <div className="actions">
+              <span className="muted">Opening balances are locked and never changed. Raise an evidenced correction instead.</span>
+              <a className="btn" href={`#/journal/new?type=OC&corrects=${doc.doc_id}&ob=${encodeURIComponent(doc.doc_number)}`}>Raise correction (OC)</a>
             </div>
           )}
           {canApprove && (
@@ -380,11 +433,11 @@ export function Inbox({ ctx }) {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState(null)
   useEffect(() => { api(`/journals?le=${ctx.le}&inbox=1`).then(setRows).catch(setError) }, [ctx.le])
-  const approver = ctx.can('approver', 'finance_manager')
+  const approver = ctx.can('journal.approve')
   return (
     <section>
       <div className="page-head"><h1>Approval inbox <small>{ctx.le} · FBV0</small></h1></div>
-      {!approver && <div className="alert">You hold no approver role in {ctx.le}, so you can view but not approve.</div>}
+      {!approver && <div className="alert">You do not hold journal.approve in {ctx.le}, so you can view but not approve.</div>}
       <ErrorBox error={error} />
       {!rows ? <p className="muted">Loading…</p> : !rows.length ? <p className="empty">Nothing waiting for approval.</p> : (
         <table className="grid">
@@ -394,12 +447,73 @@ export function Inbox({ ctx }) {
               <tr key={r.doc_id} className="click" onClick={() => { window.location.hash = `/journal/${r.doc_id}` }}>
                 <td className="mono">{r.draft_ref}</td><td>{r.doc_type}</td><td>{r.posting_date}</td><td>{r.reference}</td>
                 <td className="clip">{r.header_text}</td><td>{r.created_by_name}</td><td className="num">{fmtInr(r.total_inr)}</td>
-                <td>{Number(r.total_inr) > ctx.threshold ? <span className="badge s-warn">Finance Manager</span> : 'Approver'}</td>
+                <td>{ctx.approvalMode === 'tiered' && Number(r.total_inr) > ctx.threshold ? <span className="badge s-warn">Finance Manager</span> : 'Approver'}</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
     </section>
+  )
+}
+
+/* ------------------------------------------------------------------ evidence */
+const MAX_BYTES = 10 * 1024 * 1024
+export function Evidence({ ctx, doc, onChange }) {
+  const [rows, setRows] = useState(null)
+  const [file, setFile] = useState(null)
+  const [note, setNote] = useState('')
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const load = () => api(`/journals/${doc.doc_id}/evidence`).then(setRows).catch(setError)
+  useEffect(() => { load() }, [doc.doc_id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const canAdd = ctx.can('journal.create', 'migration.manage', 'journal.approve') && doc.status !== 'discarded'
+  const required = doc.doc_type === 'OC'
+
+  const upload = async (e) => {
+    e.preventDefault(); if (!file) return
+    if (file.size > MAX_BYTES) { setError({ message: 'Files can be at most 10 MB' }); return }
+    setBusy(true); setError(null)
+    try {
+      await api(`/journals/${doc.doc_id}/evidence`, { method: 'POST', body: {
+        fileName: file.name, contentType: file.type || 'application/octet-stream', contentBase64: await fileToBase64(file), note: note || undefined } })
+      setFile(null); setNote(''); e.target.reset(); await load(); onChange?.()
+    } catch (err) { setError(err) } finally { setBusy(false) }
+  }
+
+  if (!rows) return null
+  if (!rows.length && !canAdd) return null
+  return (
+    <div className="card evidence">
+      <div className="ev-head">
+        <h3>Evidence {required && <span className="badge s-warn">required for a correction</span>}</h3>
+        <span className="muted small">Files cannot be changed or removed once attached. Each keeps a SHA-256 fingerprint.</span>
+      </div>
+      {rows.length > 0 && (
+        <table className="grid compact">
+          <thead><tr><th>File</th><th>Note</th><th className="num">Size</th><th>Added by</th><th>When</th><th>SHA-256</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.evidence_id}>
+                <td><button className="btn link" onClick={() => apiDownload(`/journals/${doc.doc_id}/evidence/${r.evidence_id}`, r.file_name).catch(setError)}>{r.file_name}</button></td>
+                <td>{r.note}</td>
+                <td className="num">{(r.size_bytes / 1024).toFixed(1)} KB</td>
+                <td>{r.uploaded_by_name}</td>
+                <td className="nowrap">{new Date(r.uploaded_at).toLocaleString('en-IN')}</td>
+                <td className="mono small" title={r.sha256}>{r.sha256.slice(0, 12)}…</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {canAdd && (
+        <form className="actions ev-add" onSubmit={upload}>
+          <input type="file" onChange={(e) => setFile(e.target.files?.[0] || null)} aria-label="Evidence file" />
+          <input className="grow" placeholder="What this file shows (optional)" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+          <button className="btn" disabled={!file || busy}>{busy ? 'Uploading…' : 'Attach'}</button>
+        </form>
+      )}
+      <ErrorBox error={error} />
+    </div>
   )
 }

@@ -149,3 +149,17 @@ h1 .mono { font-size: 18px; }
 .copy-row { display: flex; gap: 8px; margin-top: 8px; }
 .copy-row input { flex: 1; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .dev-flag { margin-top: 8px; font-size: 11px; color: #f5c451; border: 1px solid #f5c45155; border-radius: 4px; padding: 2px 6px; display: inline-block; }
+
+.evidence h3 { font-size: 14px; font-weight: 600; margin: 0; display: flex; align-items: center; gap: 8px; }
+.ev-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+.ev-add { margin-top: 10px; }
+table.grid.compact td, table.grid.compact th { padding: 5px 8px; }
+
+.h3 { font-size: 14px; font-weight: 600; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+.role-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.role-pick { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; cursor: pointer; }
+.role-pick.on { border-color: var(--accent); background: #f5f8ff; }
+.role-pick span { display: flex; flex-direction: column; gap: 2px; }
+.role-pick small { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.ok-text { color: var(--ok); font-size: 13px; } .bad-text { color: var(--bad); font-size: 13px; }
+.evidence .badge { text-transform: none; }

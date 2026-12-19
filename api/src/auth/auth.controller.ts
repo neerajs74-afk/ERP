@@ -142,8 +142,8 @@ export class AdminUsersController {
   @Get()
   list(@Ctx() ctx: RequestContext) {
     return this.db.withContext(ctx, async (c) => {
-      const admin = await c.query(`SELECT 1 FROM user_le_role WHERE user_id = current_app_user() AND role = 'super_admin'`);
-      if (!admin.rowCount) throw new ForbiddenException({ code: 'ERP-AUTH-021', message: 'Only a Super Admin can manage users' });
+      const admin = (await c.query(`SELECT user_can_any_le(current_app_user(), 'user.manage') AS ok`)).rows[0].ok;
+      if (!admin) throw new ForbiddenException({ code: 'ERP-AUTH-021', message: 'user.manage needed' });
       return (await c.query(
         `SELECT u.user_id, u.email, u.display_name, u.active, u.mfa_enrolled_at, u.last_login_at, user_needs_mfa(u.user_id) AS needs_mfa,
                 coalesce((SELECT jsonb_agg(jsonb_build_object('le', e.code, 'role', r.role) ORDER BY e.code, r.role)

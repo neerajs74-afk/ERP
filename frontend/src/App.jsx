@@ -133,8 +133,9 @@ export default function App() {
   const afterLogin = (next) => { if (next === 'done') loadMe(); else setStage(next) }
 
   const rolesHere = useMemo(() => me?.roles.find((r) => r.le_code === le)?.roles || [], [me, le])
-  const can = useCallback((...rs) => rs.some((r) => rolesHere.includes(r)), [rolesHere])
-  const isSuperAdmin = !!me?.roles.some((r) => r.roles.includes('super_admin'))
+  const permsHere = useMemo(() => me?.roles.find((r) => r.le_code === le)?.permissions || [], [me, le])
+  const can = useCallback((...ps) => ps.some((p) => permsHere.includes(p)), [permsHere])
+  const isUserManager = !!me?.roles.some((r) => r.permissions.includes('user.manage'))
 
   if (path === '/setup') return <SetPassword token={query.get('token') || ''} />
   if (!mode || stage === 'checking') return <div className="loading">{error || 'Loading…'}</div>
@@ -144,9 +145,13 @@ export default function App() {
   if (!me) return <div className="loading">{error || 'Loading…'}</div>
 
   const leInfo = me.roles.find((r) => r.le_code === le)
-  const ctx = { me, le, can, groupCurrency: me.group_currency, threshold: Number(leInfo?.jv_threshold_inr ?? 0) }
+  const ctx = {
+    me, le, can, reloadMe: loadMe, groupCurrency: me.group_currency, showGroup: me.group_currency !== 'INR',
+    threshold: Number(leInfo?.jv_threshold_inr ?? 0), approvalMode: leInfo?.approval_mode, migrationLocked: !!leInfo?.migration_locked,
+  }
   let page
-  if (path === '/journal/new') page = <JournalEntry ctx={ctx} />
+  if (path === '/journal/new') page = <JournalEntry ctx={ctx} query={query} />
+  else if (/^\/journal\/[^/]+\/edit$/.test(path)) page = <JournalEntry ctx={ctx} query={query} editId={path.split('/')[2]} />
   else if (path.startsWith('/journal/')) page = <JournalView ctx={ctx} id={path.split('/')[2]} />
   else if (path === '/inbox') page = <Inbox ctx={ctx} />
   else if (path === '/tb') page = <TrialBalance ctx={ctx} />
@@ -160,7 +165,7 @@ export default function App() {
       <aside className="side">
         <div className="brand">ERP <span>Ledger Core</span></div>
         <nav>
-          {[...NAV, ...(isSuperAdmin ? [{ to: '#/users', label: 'Users', tcode: 'SU01' }] : [])].map((n) => (
+          {[...NAV, ...(isUserManager ? [{ to: '#/users', label: 'Users', tcode: 'SU01' }] : [])].map((n) => (
             <a key={n.to} href={n.to} className={'#' + path === n.to ? 'active' : ''}>
               <span>{n.label}</span><kbd>{n.tcode}</kbd>
             </a>

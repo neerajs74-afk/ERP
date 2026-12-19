@@ -5,7 +5,7 @@ SET search_path = erp, public;
 BEGIN;
 SELECT set_config('app.tenant_id', 'a0000000-0000-0000-0000-000000000001', true);
 
-INSERT INTO tenant VALUES ('a0000000-0000-0000-0000-000000000001', 'ABG', 'AB Group (synthetic)', 'USD');
+INSERT INTO tenant VALUES ('a0000000-0000-0000-0000-000000000001', 'ABG', 'AB Group (synthetic)', 'INR');
 
 INSERT INTO legal_entity (le_id, tenant_id, code, name, pan, jv_threshold_inr, cutover_date) VALUES
  ('b0000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','XYZL','XYZ Oils Ltd','XYZPL1234C', 500000, '2026-11-30'),
@@ -88,18 +88,17 @@ INSERT INTO app_user (user_id, tenant_id, email, display_name) VALUES
  ('30000000-0000-0000-0000-000000000003','a0000000-0000-0000-0000-000000000001','fm@abg.test','Sunita Manager'),
  ('30000000-0000-0000-0000-000000000004','a0000000-0000-0000-0000-000000000001','fc@abg.test','Farhan Controller'),
  ('30000000-0000-0000-0000-000000000005','a0000000-0000-0000-0000-000000000001','admin@abg.test','Arjun Admin');
-INSERT INTO user_le_role SELECT 'a0000000-0000-0000-0000-000000000001', u.user_id, e.le_id, r.role::app_role
+INSERT INTO user_le_role SELECT 'a0000000-0000-0000-0000-000000000001', u.user_id, e.le_id, r.role
   FROM legal_entity e CROSS JOIN (VALUES
    ('30000000-0000-0000-0000-000000000001'::uuid,'accountant'), ('30000000-0000-0000-0000-000000000002','approver'),
    ('30000000-0000-0000-0000-000000000003','finance_manager'), ('30000000-0000-0000-0000-000000000004','finance_controller'),
    ('30000000-0000-0000-0000-000000000005','super_admin')) r(uid, role)
   JOIN app_user u ON u.user_id = r.uid;
 
--- Rates (periodic, frozen per month)
+-- Rates (periodic, frozen per month). Group and local currency are both INR (decision 19 Dec 2026);
+-- USD rates exist only for foreign-currency documents such as import bills.
 INSERT INTO exchange_rate (tenant_id, rate_type, from_currency, to_currency, valid_from, rate, frozen) VALUES
- ('a0000000-0000-0000-0000-000000000001','M','INR','USD','2026-04-01',0.011765,true),
  ('a0000000-0000-0000-0000-000000000001','M','USD','INR','2026-04-01',85.000000,true),
- ('a0000000-0000-0000-0000-000000000001','M','INR','USD','2026-12-01',0.011696,true),
  ('a0000000-0000-0000-0000-000000000001','M','USD','INR','2026-12-01',85.500000,true);
 
 -- FY 2026-27, migration period on cut-over date, December open for finance

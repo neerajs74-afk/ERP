@@ -15,9 +15,11 @@ export class SessionController {
         `SELECT u.user_id, u.email, u.display_name, t.code AS tenant_code, t.name AS tenant_name, t.group_currency
            FROM app_user u JOIN tenant t ON t.tenant_id = u.tenant_id WHERE u.user_id = current_app_user()`)).rows[0];
       const roles = (await c.query(
-        `SELECT e.code AS le_code, e.name AS le_name, e.jv_threshold_inr, array_agg(r.role::text ORDER BY r.role) AS roles
+        `SELECT e.code AS le_code, e.name AS le_name, e.jv_threshold_inr, e.approval_mode, e.migration_locked,
+                array_agg(r.role ORDER BY r.role) AS roles, user_perms(current_app_user(), e.le_id) AS permissions
            FROM user_le_role r JOIN legal_entity e ON e.le_id = r.le_id
-          WHERE r.user_id = current_app_user() GROUP BY e.code, e.name, e.jv_threshold_inr ORDER BY e.code`)).rows;
+          WHERE r.user_id = current_app_user()
+          GROUP BY e.le_id, e.code, e.name, e.jv_threshold_inr, e.approval_mode, e.migration_locked ORDER BY e.code`)).rows;
       return { ...u, roles };
     });
   }
