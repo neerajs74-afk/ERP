@@ -1,8 +1,171 @@
-function App() {
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { api, loadSession, saveSession } from './api'
+import { Inbox, JournalEntry, JournalList, JournalView } from './journals'
+import { BpLedger, Periods, TrialBalance } from './reports'
+import './styles.css'
 
+// SAP continuity (BRD §2.8.2): T-codes typed in global search open the matching screen.
+export const TCODES = {
+  FB50: { to: '#/journal/new', label: 'Enter G/L journal' },
+  F02: { to: '#/journal/new', label: 'Enter G/L journal' },
+  FB03: { to: '#/journals', label: 'Display documents' },
+  FBV0: { to: '#/inbox', label: 'Approve parked documents' },
+  FB08: { to: '#/journals?status=posted', label: 'Reverse document' },
+  'F.01': { to: '#/tb', label: 'Trial balance' },
+  S_ALR_87012277: { to: '#/tb', label: 'Trial balance' },
+  FBL1N: { to: '#/bp?role=vendor', label: 'Vendor line items' },
+  FBL5N: { to: '#/bp?role=customer', label: 'Customer line items' },
+  OB52: { to: '#/periods', label: 'Open and close posting periods' },
+}
+
+const NAV = [
+  { to: '#/journal/new', label: 'New journal', tcode: 'FB50' },
+  { to: '#/journals', label: 'Journals', tcode: 'FB03' },
+  { to: '#/inbox', label: 'Approval inbox', tcode: 'FBV0' },
+  { to: '#/tb', label: 'Trial balance', tcode: 'F.01' },
+  { to: '#/bp', label: 'Partner ledger', tcode: 'FBL1N' },
+  { to: '#/periods', label: 'Posting periods', tcode: 'OB52' },
+]
+
+function useHash() {
+  const [hash, setHash] = useState(() => window.location.hash || '#/journals')
+  useEffect(() => {
+    const on = () => setHash(window.location.hash || '#/journals')
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
+  const [path, qs] = hash.slice(1).split('?')
+  return { path, query: new URLSearchParams(qs || '') }
+}
+
+const SYNTHETIC_TENANT = 'a0000000-0000-0000-0000-000000000001'
+
+function SignIn({ onSignIn }) {
+  const [tenantId, setTenantId] = useState(SYNTHETIC_TENANT)
+  const [users, setUsers] = useState([])
+  const [error, setError] = useState(null)
+  useEffect(() => {
+    api(`/dev/users?tenant=${tenantId}`, { session: {} }).then(setUsers).catch((e) => setError(e.message))
+  }, [tenantId])
   return (
-   <h1>Hello World</h1>
+    <div className="signin">
+      <div className="signin-card">
+        <div className="brand-lg">ERP <span>Ledger Core</span></div>
+        <p className="muted">Development sign-in. Only the synthetic test group can be used until production sign-in (ERP-12) is in place.</p>
+        <label className="field">
+          <span>Tenant ID</span>
+          <input value={tenantId} onChange={(e) => setTenantId(e.target.value.trim())} />
+        </label>
+        {error && <div className="alert error">{error}</div>}
+        <div className="user-list">
+          {users.map((u) => (
+            <button key={u.user_id} className="user-pick" onClick={() => onSignIn({ tenantId, userId: u.user_id })}>
+              <strong>{u.display_name}</strong>
+              <span>{u.roles?.replaceAll('_', ' ')}</span>
+            </button>
+          ))}
+          {!users.length && !error && <p className="muted">No users found for this tenant.</p>}
+        </div>
+      </div>
+    </div>
   )
 }
 
-export default App
+function TcodeSearch() {
+  const [q, setQ] = useState('')
+  const [msg, setMsg] = useState(null)
+  const go = (e) => {
+    e.preventDefault()
+    const code = q.trim().toUpperCase().replace(/^\/N/, '')
+    const hit = TCODES[code]
+    if (hit) { window.location.hash = hit.to.slice(1); setQ(''); setMsg(null) }
+    else setMsg(code ? `${code} is not mapped yet` : null)
+  }
+  return (
+    <form className="tcode" onSubmit={go} title="Type an SAP transaction code, e.g. FB50, F.01, FBL1N">
+      <input placeholder="T-code (FB50, F.01, FBL1N…)" value={q} onChange={(e) => { setQ(e.target.value); setMsg(null) }}
+             list="tcodes" aria-label="Transaction code" />
+      <datalist id="tcodes">
+        {Object.entries(TCODES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+      </datalist>
+      {msg && <span className="tcode-msg">{msg}</span>}
+    </form>
+  )
+}
+
+export default function App() {
+  const [session, setSession] = useState(loadSession)
+  const [me, setMe] = useState(null)
+  const [le, setLe] = useState(() => loadSession()?.le || null)
+  const [error, setError] = useState(null)
+  const { path, query } = useHash()
+
+  const signIn = (s) => { saveSession(s); setSession(s); window.location.hash = '/journals' }
+  const signOut = () => { saveSession(null); setSession(null); setMe(null) }
+
+  useEffect(() => {
+    if (!session) return
+    api('/me').then((m) => {
+      setMe(m)
+      const codes = m.roles.map((r) => r.le_code)
+      if (!le || !codes.includes(le)) setLe(codes[0] || null)
+    }).catch((e) => { setError(e.message); if (e.status === 401) signOut() })
+  }, [session]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { if (session && le) saveSession({ ...session, le }) }, [le]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const rolesHere = useMemo(() => me?.roles.find((r) => r.le_code === le)?.roles || [], [me, le])
+  const can = useCallback((...rs) => rs.some((r) => rolesHere.includes(r)), [rolesHere])
+
+  if (!session) return <SignIn onSignIn={signIn} />
+  if (!me) return <div className="loading">{error || 'Loading…'}</div>
+
+  const leInfo = me.roles.find((r) => r.le_code === le)
+  const ctx = { me, le, can, groupCurrency: me.group_currency, threshold: Number(leInfo?.jv_threshold_inr ?? 0) }
+  let page
+  if (path === '/journal/new') page = <JournalEntry ctx={ctx} />
+  else if (path.startsWith('/journal/')) page = <JournalView ctx={ctx} id={path.split('/')[2]} />
+  else if (path === '/inbox') page = <Inbox ctx={ctx} />
+  else if (path === '/tb') page = <TrialBalance ctx={ctx} />
+  else if (path === '/bp') page = <BpLedger ctx={ctx} role={query.get('role')} />
+  else if (path === '/periods') page = <Periods ctx={ctx} />
+  else page = <JournalList ctx={ctx} status={query.get('status')} />
+
+  return (
+    <div className="shell">
+      <aside className="side">
+        <div className="brand">ERP <span>Ledger Core</span></div>
+        <nav>
+          {NAV.map((n) => (
+            <a key={n.to} href={n.to} className={'#' + path === n.to ? 'active' : ''}>
+              <span>{n.label}</span><kbd>{n.tcode}</kbd>
+            </a>
+          ))}
+        </nav>
+        <div className="side-foot">
+          <div className="muted small">{me.tenant_name}</div>
+          <div className="muted small">Group currency {me.group_currency}</div>
+        </div>
+      </aside>
+      <div className="main">
+        <header className="top">
+          <TcodeSearch />
+          <div className="top-right">
+            <label className="le-pick">
+              <span>Legal entity</span>
+              <select value={le || ''} onChange={(e) => setLe(e.target.value)}>
+                {me.roles.map((r) => <option key={r.le_code} value={r.le_code}>{r.le_code} · {r.le_name}</option>)}
+              </select>
+            </label>
+            <div className="who">
+              <strong>{me.display_name}</strong>
+              <span>{rolesHere.map((r) => r.replaceAll('_', ' ')).join(', ') || 'no role in this LE'}</span>
+            </div>
+            <button className="btn ghost" onClick={signOut}>Sign out</button>
+          </div>
+        </header>
+        <main className="content" key={le}>{page}</main>
+      </div>
+    </div>
+  )
+}

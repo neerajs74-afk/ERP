@@ -171,3 +171,28 @@ describe('Ledger Core API', () => {
     await http().get('/api/v1/legal-entities').set(as(U.maker, 'a0000000-0000-0000-0000-000000000002')).expect(401);
   });
 });
+
+describe('Session and lookups', () => {
+  const http = () => request(app.getHttpServer());
+  it('returns me with roles per LE', async () => {
+    const me = await http().get('/api/v1/me').set(as(U.senior)).expect(200);
+    expect(me.body.tenant_code).toBe('ABG');
+    expect(me.body.roles.find((r: any) => r.le_code === 'XYZL').roles).toEqual(['senior_approver']);
+  });
+  it('returns lookups without the OB clearing account', async () => {
+    const l = await http().get('/api/v1/lookups?le=XYZL').set(as(U.maker)).expect(200);
+    expect(l.body.accounts.some((a: any) => a.code === '999999')).toBe(false);
+    expect(l.body.businessPlaces.map((b: any) => b.code)).toEqual(['XYZ-KA', 'XYZ-UP']);
+    expect(l.body.partners.filter((p: any) => p.code === 'B0001').length).toBe(2);
+  });
+  it('lists journals and the approval inbox', async () => {
+    const all = await http().get('/api/v1/journals?le=XYZL&status=posted').set(as(U.fc)).expect(200);
+    expect(all.body.length).toBeGreaterThanOrEqual(4);
+    const inboxMaker = await http().get('/api/v1/journals?inbox=1').set(as(U.maker)).expect(200);
+    expect(inboxMaker.body.every((j: any) => !j.mine)).toBe(true);
+  });
+  it('dev user list is tenant-scoped', async () => {
+    const u = await http().get(`/api/v1/dev/users?tenant=${T}`).expect(200);
+    expect(u.body.length).toBe(5);
+  });
+});

@@ -17,7 +17,7 @@ the *ERP FICO core addendum* (decisions of 19 Dec 2026).
 | `db/tests/` | SQL smoke test, run as the restricted `erp_app` login so row-level security is live. |
 | `db/seed/` | Synthetic pilot tenant "ABG": a test datafeed only, not a real company. |
 | `api/` | NestJS (TypeScript) API. Every request runs in one transaction with tenant and user set. |
-| `frontend/` | React (Vite) app — not started yet. |
+| `frontend/` | React (Vite) screens: journal entry, approval inbox, journal display and reversal, trial balance, partner ledger, posting periods, SAP T-code search. `e2e/flow.js` walks the whole flow in Chrome. |
 
 ## Run locally
 
@@ -27,6 +27,8 @@ psql -d erp -f db/migrations/0001_ledger_core.sql
 psql -d erp -f db/seed/0001_synthetic_abg.sql
 cd api && npm install
 DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev
+# second terminal
+cd frontend && npm install && npm run dev     # http://localhost:5173, pick a synthetic user to sign in
 ```
 
 Phase 0 uses development sign-in: send `X-Tenant-Id` and `X-User-Id` headers (seeded IDs are in
@@ -37,6 +39,10 @@ Phase 0 uses development sign-in: send `X-Tenant-Id` and `X-User-Id` headers (se
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/health` | Liveness |
+| GET | `/api/v1/me` | Current user, roles and approval limit per LE |
+| GET | `/api/v1/lookups?le=` | Accounts, business places, profit and cost centres, partners for entry screens |
+| GET | `/api/v1/journals?le=&status=&inbox=1` | Journal list; `inbox=1` = submitted by others |
+| GET | `/api/v1/dev/users?tenant=` | Dev sign-in only (refused unless AUTH_MODE=dev) |
 | GET | `/api/v1/legal-entities` | Legal entities of the tenant |
 | GET | `/api/v1/accounts?le=XYZL` | Chart of accounts with LE settings |
 | POST | `/api/v1/journals` | Create a draft journal (JV or OB) using codes |
@@ -56,5 +62,6 @@ Rule violations return HTTP 422 with a code such as `ERP-FI-001` (unbalanced) or
 
 ```bash
 psql -d erp_test -f db/tests/0001_ledger_core_smoke.sql   # 32 database checks
-cd api && npm test                                        # 12 API tests
+cd api && npm test                                        # 16 API tests
+cd frontend && node e2e/flow.cjs                           # browser walk-through (API + preview running)
 ```

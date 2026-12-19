@@ -1,4 +1,4 @@
-import { Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { z } from 'zod';
 import { AuthGuard, Ctx } from './context';
@@ -91,6 +91,26 @@ export class JournalsController {
       }
       return this.load(c, docId);
     });
+  }
+
+  /** List journals of an LE, newest first; filter by status. `inbox=1` = submitted by others, for checkers. */
+  @Get()
+  list(@Ctx() ctx: RequestContext, @Query('le') le?: string, @Query('status') status?: string,
+       @Query('inbox') inbox?: string, @Query('limit') limit?: string) {
+    const st = status ? status.split(',').filter((x) => /^(draft|submitted|rejected|posted|discarded)$/.test(x)) : null;
+    const lim = Math.min(Math.max(Number(limit ?? 100) || 100, 1), 500);
+    return this.db.withContext(ctx, async (c) => (await c.query(
+      `SELECT h.doc_id, h.draft_ref, h.doc_number, h.doc_type, h.status, e.code AS le_code, h.doc_date, h.posting_date,
+              h.doc_currency, h.reference, h.header_text, journal_total_inr(h.doc_id) AS total_inr,
+              mk.display_name AS created_by_name, h.created_by = current_app_user() AS mine,
+              h.reversed_by IS NOT NULL AS reversed, h.created_at
+         FROM journal_header h JOIN legal_entity e ON e.le_id = h.le_id
+         JOIN app_user mk ON mk.user_id = h.created_by
+        WHERE ($1::text IS NULL OR e.code = $1)
+          AND ($2::text[] IS NULL OR h.status::text = ANY ($2))
+          AND (NOT $3 OR (h.status = 'submitted' AND h.created_by <> current_app_user()))
+        ORDER BY h.created_at DESC LIMIT $4`,
+      [le ?? null, st, inbox === '1', lim])).rows);
   }
 
   @Get(':id')
