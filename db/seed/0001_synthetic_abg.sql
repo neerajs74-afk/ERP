@@ -122,4 +122,24 @@ INSERT INTO code_value (tenant_id, scheme, position, code, name) VALUES
  ('a0000000-0000-0000-0000-000000000001','MATGRP',3,'51','1 litre'), ('a0000000-0000-0000-0000-000000000001','MATGRP',3,'55','5 litre'), ('a0000000-0000-0000-0000-000000000001','MATGRP',3,'60','15 kg'), ('a0000000-0000-0000-0000-000000000001','MATGRP',3,'90','Bulk'),
  ('a0000000-0000-0000-0000-000000000001','MATGRP',4,'PB','Pouch'), ('a0000000-0000-0000-0000-000000000001','MATGRP',4,'PJ','PET jar'), ('a0000000-0000-0000-0000-000000000001','MATGRP',4,'TN','Tin'), ('a0000000-0000-0000-0000-000000000001','MATGRP',4,'TK','Tanker');
 INSERT INTO material_group (tenant_id, code, name) VALUES
- ('a0000000-0000-0000-0000-000000000001','01MU51PB',''), ('a0000000-0000-0000-0000-000000000001','01MU60TN',''), ('a0000000-0000-0000-0000-000000000001','01SO55PJ',''), ('a0000000-0000-0000-0000-000000000001','02MU90TK','');
+ ('a0000000-0000-0000-0000-000000000001','01MU51PB',''), ('a0000000-0000-0000-0000-000000000001','01MU60TN',''), ('a0000000-0000-0000-0000-000000000001','01SO55PJ',''), ('a0000000-0000-0000-0000-000000000001','02MU90TK',''), ('a0000000-0000-0000-0000-000000000001','03MU90TK','');
+
+-- Materials (invented): seed, oil packs, cake; numbers drawn from each type's range
+INSERT INTO material (tenant_id, code, material_type, mg_id, description, base_uom, hsn_code, net_weight, gross_weight, weight_uom, batch_managed, shelf_life_days)
+SELECT 'a0000000-0000-0000-0000-000000000001', '', t, (SELECT mg_id FROM material_group WHERE code = g), d, u, h, nw, gw, wu, b, sl
+  FROM (VALUES
+   ('ZROH', '02MU90TK', 'Mustard seed', 'MT', '12075010', NULL::numeric, NULL::numeric, NULL, false, NULL::int),
+   ('ZFRT', '01MU51PB', 'Kacchi ghani mustard oil 1 L pouch', 'EA', '15149120', 0.910, 0.935, 'KG', true, 270),
+   ('ZFRT', '01MU60TN', 'Kacchi ghani mustard oil 15 kg tin', 'EA', '15149120', 15.000, 15.800, 'KG', true, 365),
+   ('ZCOP', '03MU90TK', 'Mustard cake', 'MT', '23069010', NULL, NULL, NULL, false, NULL)
+  ) v(t, g, d, u, h, nw, gw, wu, b, sl);
+INSERT INTO material_uom (tenant_id, material_id, alt_uom, numerator)
+SELECT tenant_id, material_id, 'CS', 12 FROM material WHERE description LIKE '%1 L pouch';
+INSERT INTO material_plant (tenant_id, material_id, plant_id, price_control, standard_price, purchasing_group, mrp_type, reorder_point, procurement)
+SELECT m.tenant_id, m.material_id, 'c1000000-0000-0000-0000-000000000001', 'V',
+       CASE m.material_type WHEN 'ZFRT' THEN CASE WHEN m.description LIKE '%pouch' THEN 168 ELSE 2450 END WHEN 'ZCOP' THEN 28000 END,
+       CASE m.material_type WHEN 'ZROH' THEN '101' END,
+       CASE m.material_type WHEN 'ZROH' THEN 'VB' ELSE 'ND' END,
+       CASE m.material_type WHEN 'ZROH' THEN 50 END,
+       CASE m.material_type WHEN 'ZROH' THEN 'F' ELSE 'E' END
+  FROM material m;

@@ -4,6 +4,7 @@ import { EnrollMfa, Login, SetPassword, Users, VerifyMfa } from './auth'
 import { Inbox, JournalEntry, JournalList, JournalView } from './journals'
 import { BpLedger, Periods, TrialBalance } from './reports'
 import { GstSeries, MaterialGroups, Migration, OrgStructure } from './setup'
+import { MaterialTypes, Materials } from './materials'
 import './styles.css'
 
 // SAP continuity (BRD §2.8.2): T-codes typed in global search open the matching screen.
@@ -23,6 +24,9 @@ export const TCODES = {
   FBN1: { to: '#/series', label: 'GST document series' },
   OX18: { to: '#/org', label: 'Organisation structure' },
   OMSF: { to: '#/material-groups', label: 'Material groups' },
+  MM01: { to: '#/materials', label: 'Create material' },
+  MM03: { to: '#/materials', label: 'Display material' },
+  OMS2: { to: '#/material-types', label: 'Material types' },
 }
 
 const NAV = [
@@ -167,6 +171,8 @@ export default function App() {
   else if (path === '/series') page = <GstSeries ctx={ctx} />
   else if (path === '/org') page = <OrgStructure ctx={ctx} />
   else if (path === '/material-groups') page = <MaterialGroups ctx={ctx} />
+  else if (path === '/materials') page = <Materials ctx={ctx} code={query.get('code')} />
+  else if (path === '/material-types') page = <MaterialTypes ctx={ctx} />
   else page = <JournalList ctx={ctx} status={query.get('status')} />
 
   return (
@@ -176,7 +182,7 @@ export default function App() {
         <nav>
           {[...NAV,
             ...(ctx.can('migration.manage', 'report.view') ? [{ to: '#/migration', label: 'Opening balances', tcode: 'LTMC' }] : []),
-            ...(ctx.can('master.manage', 'report.view') ? [{ to: '#/org', label: 'Org structure', tcode: 'OX18' }, { to: '#/material-groups', label: 'Material groups', tcode: 'OMSF' }] : []),
+            ...(ctx.can('master.manage', 'report.view') ? [{ to: '#/org', label: 'Org structure', tcode: 'OX18' }, { to: '#/material-groups', label: 'Material groups', tcode: 'OMSF' }, { to: '#/materials', label: 'Materials', tcode: 'MM03' }, { to: '#/material-types', label: 'Material types', tcode: 'OMS2' }] : []),
             ...(ctx.can('master.manage') ? [{ to: '#/series', label: 'GST series', tcode: 'FBN1' }] : []),
             ...(isUserManager ? [{ to: '#/users', label: 'Users', tcode: 'SU01' }] : [])].map((n) => (
             <a key={n.to} href={n.to} className={'#' + path === n.to ? 'active' : ''}>

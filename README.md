@@ -29,6 +29,7 @@ psql -d erp -f db/migrations/0003_permissions_numbering_evidence.sql
 psql -d erp -f db/migrations/0004_gst_series_ob_acceptance.sql
 psql -d erp -f db/migrations/0005_org_coding_segments_cc_templates.sql
 psql -d erp -f db/migrations/0006_structured_periods_material_group.sql
+psql -d erp -f db/migrations/0007_material_master.sql
 psql -d erp -f db/seed/0001_synthetic_abg.sql
 cd api && npm install
 DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev   # or AUTH_MODE=session MFA_KEY=... COOKIE_SECURE=false
@@ -83,6 +84,20 @@ Pairs of two characters, odd pairs numeric (00-99), even pairs letters (AA-ZZ): 
 size, packing type (positions can be added). Each pair is a code in its own table and unique across the scheme, so two
 numeric pairs in one code never share a value and any pair names its table. Groups are named from their pairs unless
 given a name (screen OMSF).
+
+## Material master (Phase 1)
+
+- **Material types** (OMS2): 11 defaults per group, each with its own 10-digit number range, price control (V moving
+  average / S standard), valuation class, and whether it may be bought, made or sold. Ranges never overlap; the counter
+  never goes back; price control is fixed once materials use the type.
+- **Material** (MM01 / MM03): number drawn gap-free from the type's range (or given inside it), pair-coded material
+  group, base unit, HSN (4/6/8 digits), weights, batch management and shelf life. Number fixed; type and base unit fixed
+  once the material is extended to a plant.
+- **Units**: units of measure with GST UQC; conversions inside a dimension (KG, QTL, MT) and alternative units per
+  material (1 CS = 12 EA, or EA per KG).
+- **Plant extension**: price control comes from the type; standard price per plant for S materials (missing prices are
+  listed); moving average price is set only by goods movements; buy/make checked against the type; MRP type, reorder
+  point, purchasing group, default storage location.
 
 ## Sign-in
 
@@ -148,6 +163,10 @@ link back so the admin can retry. Amazon SES is planned as the next provider beh
 | GET | `/api/v1/materials/code-schemes/MATGRP[/decode?code=]` | Pair tables; explain a code pair by pair |
 | POST / PUT | `/api/v1/materials/code-schemes/MATGRP/{dimensions,values[/:code]}` | Add a position or a pair; rename or deactivate a pair |
 | GET / POST | `/api/v1/materials/groups` | Material groups |
+| GET / PUT | `/api/v1/materials/types[/:code]` | Material types; change name, range end, buy/make/sell |
+| GET | `/api/v1/materials/uoms` | Units of measure |
+| GET / POST / PUT | `/api/v1/materials/materials[/:code]` | Search, create, change, display materials |
+| POST | `/api/v1/materials/materials/:code/{uoms,plants}` | Alternative unit; extend to or change a plant |
 
 Rule violations return HTTP 422 with a code such as `ERP-FI-001` (unbalanced) or `ERP-WF-004` (self-approval).
 
@@ -158,6 +177,7 @@ psql -d erp_test -f db/tests/0001_ledger_core_smoke.sql   # 33 database checks (
 psql -d erp_t3 -f db/tests/0003_controls_smoke.sql        # 44 checks (fresh DB, migrations + seed)
 psql -d erp_t5 -f db/tests/0005_org_coding_smoke.sql      # 24 checks (fresh DB, migrations + seed)
 psql -d erp_t6 -f db/tests/0006_periods_matgroup_smoke.sql # 23 checks (fresh DB, migrations + seed)
+psql -d erp_t7 -f db/tests/0007_material_master_smoke.sql  # 34 checks (fresh DB, migrations + seed)
 cd api && npm test                                        # 46 API tests (ledger, sign-in, email, permissions, migration, GST series)
 cd frontend && node e2e/flow.cjs                          # ledger walk-through in Chrome (dev mode)
 cd frontend && node e2e/signin.cjs                        # sign-in walk-through in Chrome (session mode)

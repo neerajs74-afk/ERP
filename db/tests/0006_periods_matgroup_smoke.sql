@@ -102,8 +102,8 @@ SELECT pg_temp.expect_error('Inactive pair refused for new groups',
   $q$INSERT INTO erp.material_group (tenant_id, code, name) VALUES (erp.current_tenant(), '02SO90TN', '')$q$, 'ERP-MAT-009');
 SELECT pg_temp.expect_error('Pair codes cannot be renamed',
   $q$UPDATE erp.code_value SET code = 'TX' WHERE scheme = 'MATGRP' AND code = 'TN'$q$, 'ERP-MAT-003');
-INSERT INTO material_group (tenant_id, code, name) VALUES (current_tenant(), '03MU90TK', 'Mustard cake bulk');
-SELECT pg_temp.check('Given names are kept', (SELECT name FROM material_group WHERE code = '03MU90TK') = 'Mustard cake bulk', 'kept');
+INSERT INTO material_group (tenant_id, code, name) VALUES (current_tenant(), '03SO90TK', 'Soybean cake bulk');
+SELECT pg_temp.check('Given names are kept', (SELECT name FROM material_group WHERE code = '03SO90TK') = 'Soybean cake bulk', 'kept');
 SELECT pg_temp.check('Any pair tells its table',
   (SELECT string_agg(d.name, ',' ORDER BY v.code) FROM code_value v JOIN code_dimension d USING (tenant_id, scheme, position)
     WHERE v.code IN ('MU', '60')) = 'Packing size,Base material', '60 → packing size, MU → base material');
