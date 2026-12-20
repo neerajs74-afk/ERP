@@ -131,6 +131,16 @@ export class OrgAdminController {
     return this.db.withContext(ctx, async (c) => (await c.query(`SELECT code, name, abbr FROM state ORDER BY name`)).rows);
   }
 
+  /** Gaps in the organisation masters and cost centre coverage per profit centre (status report). */
+  @Get('gaps')
+  gaps(@Ctx() ctx: RequestContext) {
+    return this.db.withContext(ctx, async (c) => ({
+      coverage: (await c.query(`SELECT profit_centre, name, plant, le, active, cc_active, cc_inactive, departments_covered, departments_open, status
+                                  FROM v_pc_coverage ORDER BY profit_centre`)).rows,
+      gaps: (await c.query(`SELECT severity, object, code, issue, fix FROM v_org_gaps ORDER BY sort, code`)).rows,
+    }));
+  }
+
   /** Full details of every organisation object, for the maintenance screen. */
   @Get('details')
   details(@Ctx() ctx: RequestContext) {

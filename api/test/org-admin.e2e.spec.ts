@@ -150,7 +150,18 @@ describe('Organisation masters: add, change, activate, delete', () => {
     const inUse = await http().delete('/api/v1/org/profit-centres/04XZCF').set(as(U.fc)).expect(422);
     expect(inUse.body).toMatchObject({ code: 'ERP-ORG-030' });
     expect(inUse.body.message).toMatch(/cost centre/);
+    // the last active cost centre of an active profit centre stays: deactivate the profit centre first
+    const last = await http().delete('/api/v1/org/cost-centres/04XZCFH01').set(as(U.fc)).expect(422);
+    expect(last.body.code).toBe('ERP-ORG-038');
+    let g = await http().get('/api/v1/org/gaps').set(as(U.maker)).expect(200);
+    expect(g.body.coverage.find((c: any) => c.profit_centre === '04XZCF')).toMatchObject({ status: 'ok', cc_active: 1 });
+    await http().post('/api/v1/org/profit-centres/04XZCF/active').set(as(U.fc)).send({ active: false }).expect(201);
     await http().delete('/api/v1/org/cost-centres/04XZCFH01').set(as(U.fc)).expect(200);
+    g = await http().get('/api/v1/org/gaps').set(as(U.maker)).expect(200);
+    expect(g.body.coverage.find((c: any) => c.profit_centre === '04XZCF')).toMatchObject({ status: 'inactive', cc_active: 0 });
+    await http().post('/api/v1/org/profit-centres/04XZCF/active').set(as(U.fc)).send({ active: true }).expect(201);
+    g = await http().get('/api/v1/org/gaps').set(as(U.maker)).expect(200);
+    expect(g.body.gaps).toContainEqual(expect.objectContaining({ severity: 'error', object: 'profit_centre', code: '04XZCF' }));
     await http().delete('/api/v1/org/profit-centres/04XZCF').set(as(U.fc)).expect(200);
     await http().delete('/api/v1/org/plants/04XZ').set(as(U.fc)).expect(200);
     await http().delete('/api/v1/org/business-places/XYZ-MH').set(as(U.fc)).expect(200);

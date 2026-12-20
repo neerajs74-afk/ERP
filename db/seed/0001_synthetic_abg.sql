@@ -225,3 +225,12 @@ UPDATE cc_department SET description = CASE letter
  WHERE tenant_id = 'a0000000-0000-0000-0000-000000000001';
 -- UVW Trading is a trading company: the group withholds manufacturing, packaging, IT, legal, management, marketing and CSR
 DELETE FROM le_department WHERE le_id = 'b0000000-0000-0000-0000-000000000002' AND letter IN ('C','F','G','I','J','K');
+
+-- Every profit centre has at least one active cost centre. More cost centres from the catalogue, chosen per plant
+-- (the rest stay as suggestions on the plant): packaging plant 02XZ had none.
+INSERT INTO cost_centre (tenant_id, le_id, pc_id, code, name, description, dept_letter, template_num)
+SELECT pc.tenant_id, pl.le_id, pc.pc_id, s.code, s.name, s.description, s.letter, s.num
+  FROM profit_centre pc JOIN plant pl USING (plant_id), cc_suggestions(pc.pc_id) s
+ WHERE NOT s.already
+   AND (pc.code, s.letter || s.num) IN (('02XZKE','A01'), ('02XZKE','K01'), ('02XZKE','H02'),
+                                       ('01XZPE','A01'), ('01XZPE','H01'), ('03XZAC','D01'), ('01UVTA','D01'));

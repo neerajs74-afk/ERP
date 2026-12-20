@@ -10,7 +10,7 @@ const ENTITY_TYPES = { company: 'Company (CIN)', llp: 'LLP (LLPIN)', partnership
 const EMPTY_ADDR = { line1: '', line2: '', ward: '', taluka: '', district: '', city: '', stateCode: '', region: '', country: 'IN', pin: '' }
 const TABS = [
   ['group', 'Group'], ['le', 'Legal entities'], ['bp', 'GSTINs'], ['plant', 'Plants'], ['seg', 'Segments'],
-  ['pg', 'Product groups'], ['pc', 'Profit centres'], ['dept', 'Departments'], ['cc', 'Cost centres'], ['cat', 'Cost centre catalogue'],
+  ['pg', 'Product groups'], ['pc', 'Profit centres'], ['dept', 'Departments'], ['cc', 'Cost centres'], ['cat', 'Cost centre catalogue'], ['gaps', 'Status report'],
 ]
 const TAB_HELP = {
   group: 'The group is the top of the structure: one implementation, one group currency. Its details print on group-level reports.',
@@ -23,6 +23,7 @@ const TAB_HELP = {
   cc: 'Cost centres sit under a profit centre: code = profit centre + department letter + two digits.',
   dept: 'The group keeps one list of departments (functional areas, one letter each; the cost centre\'s two digits are the departments or cost centres within it) and decides which legal entities may use each.',
   cat: 'Standard cost centres by department, copied to a profit centre with “Create from catalogue”.',
+  gaps: 'What is missing in the organisation masters. Every active profit centre needs at least one active cost centre, because expense and income lines are posted to a cost centre.',
 }
 
 // India Post circles: first two PIN digits -> states / UTs they can belong to (same table as the database check)
@@ -119,6 +120,57 @@ function CcCode({ code, d, cat }) {
   return <span className="cc-code">{parts.map(([v, what, name], i) => <span key={i} className={`seg s${i}`} title={`${what}: ${name || '?'}`}>{v}</span>)}</span>
 }
 
+/* ------------------------------------------------ list search, filter and sort (every OX18 list) */
+const cmpVal = (a, b) => (a == null || a === '' ? 1 : b == null || b === '' ? -1
+  : typeof a === 'number' && typeof b === 'number' ? a - b
+  : String(a).localeCompare(String(b), 'en', { numeric: true, sensitivity: 'base' }))
+// cols: { key: row => value } used for sorting; text: row => searchable text
+export function applyList(rows, st = {}, cols = {}, text = () => '') {
+  let out = rows
+  if (st.status === 'active') out = out.filter((r) => r.active)
+  if (st.status === 'inactive') out = out.filter((r) => !r.active)
+  if (st.status === 'gaps' && cols.__gap) out = out.filter(cols.__gap)
+  const words = (st.q || '').trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (words.length) out = out.filter((r) => { const t = text(r).toLowerCase(); return words.every((w) => t.includes(w)) })
+  if (st.sort && cols[st.sort[0]]) { const [k, dir] = st.sort; out = [...out].sort((a, b) => cmpVal(cols[k](a), cols[k](b)) * dir || 0) }
+  return out
+}
+function ListBar({ st, set, total, shown, placeholder, gaps, noStatus }) {
+  return (
+    <div className="list-bar">
+      <input type="search" className="list-search" placeholder={placeholder || 'Search'} aria-label="Search the list" value={st.q || ''} onChange={(e) => set({ q: e.target.value })} />
+      {!noStatus && <select aria-label="Show" value={st.status || ''} onChange={(e) => set({ status: e.target.value })}>
+        <option value="">All</option><option value="active">Active only</option><option value="inactive">Inactive only</option>
+        {gaps && <option value="gaps">{gaps}</option>}
+      </select>}
+      <span className="muted small">{shown === total ? `${total} shown` : `${shown} of ${total} shown`}</span>
+      {(st.q || st.status || st.sort) && <button className="link small" onClick={() => set({ q: '', status: '', sort: null })}>Clear</button>}
+    </div>
+  )
+}
+function SortTh({ st, set, k, children, className }) {
+  const on = st.sort?.[0] === k ? st.sort[1] : 0
+  const next = on === 1 ? [k, -1] : on === -1 ? null : [k, 1]
+  return (
+    <th className={className} aria-sort={on === 1 ? 'ascending' : on === -1 ? 'descending' : 'none'}>
+      <button className="th-sort" onClick={() => set({ sort: next })} title="Sort">{children}<span className="sort-mark">{on === 1 ? '▲' : on === -1 ? '▼' : '↕'}</span></button>
+    </th>
+  )
+}
+const Empty = ({ cols, filtered }) => <tr><td colSpan={cols} className="empty">{filtered ? 'Nothing matches the search or filter.' : 'None yet.'}</td></tr>
+const LE_COLS = { code: (e) => e.code, short: (e) => e.short_code, type: (e) => e.entity_type, reg: (e) => e.registration_no, pan: (e) => e.pan, active: (e) => (e.active ? 0 : 1) }
+const LE_TEXT = (e) => [e.code, e.name, e.short_code, e.pan, e.tan, e.registration_no, ENTITY_TYPES[e.entity_type], e.contact_name, fmtAddr(e.reg_address)].join(' ')
+const BP_COLS = { code: (b) => b.code, le: (b) => b.le, gstin: (b) => b.gstin, state: (b) => b.state_code, active: (b) => (b.active ? 0 : 1) }
+const PLANT_COLS = { code: (p) => p.code, name: (p) => p.name, le: (p) => p.le, bp: (p) => p.business_place, fn: (p) => p.function, pc: (p) => p.profit_centre,
+  city: (p) => p.address?.city, active: (p) => (p.active ? 0 : 1), __gap: (p) => p.active && (!p.profit_centre || !p.departments?.length) }
+const SEG_COLS = { code: (x) => x.code, name: (x) => x.name, pcs: (x) => Number(x.profit_centres), active: (x) => (x.active ? 0 : 1) }
+const PC_COLS = { code: (p) => p.code, plant: (p) => p.plant, seg: (p) => p.segment, pg: (p) => p.product_group, le: (p) => p.le, ccs: (p) => Number(p.cost_centres), active: (p) => (p.active ? 0 : 1) }
+const CC_COLS = { code: (c) => c.code, name: (c) => c.name, dept: (c) => c.dept_letter, pc: (c) => c.profit_centre, active: (c) => (c.active ? 0 : 1) }
+const TPL_COLS = { code: (t) => t.letter + t.num, dept: (t) => t.letter, name: (t) => t.name, active: (t) => (t.active ? 0 : 1) }
+const COVERAGE_COLS = { pc: (c) => c.profit_centre, plant: (c) => c.plant, le: (c) => c.le, cc: (c) => c.cc_active, status: (c) => ({ none: 0, only_inactive: 1, ok: 2, inactive: 3 })[c.status] }
+const COVERAGE_STATUS = { ok: ['on', 'Covered'], none: ['bad', 'No cost centre'], only_inactive: ['bad', 'Only inactive cost centres'], inactive: ['off', 'Profit centre inactive'] }
+const OBJ_LABEL = { profit_centre: 'Profit centre', plant: 'Plant', segment: 'Segment', product_group: 'Product group', cost_centre: 'Cost centre', department: 'Department' }
+
 const Status = ({ active }) => <span className={`status ${active ? 'on' : 'off'}`}>{active ? 'Active' : 'Inactive'}</span>
 
 function Panel({ title, onCancel, onSave, children, busy, saveLabel = 'Save' }) {
@@ -142,9 +194,12 @@ export function OrgMasters({ ctx }) {
   const [edit, setEdit] = useState(null)        // { kind, mode: 'add'|'edit', key, form }
   const [open, setOpen] = useState(null)        // expanded LE
   const [busy, setBusy] = useState(false)
+  const [gaps, setGaps] = useState(null)        // status report: { coverage, gaps }
+  const [lists, setLists] = useState({})        // per tab: { q, status, sort: [key, dir] }
+  const L = (t) => ({ st: lists[t] || {}, set: (patch) => setLists((x) => ({ ...x, [t]: { ...(x[t] || {}), ...patch } })) })
   const canEdit = ctx.can('master.manage')
 
-  const load = () => Promise.all([api('/org/details'), api('/org/cc-catalogue')]).then(([x, c]) => { setD(x); setCat(c) }).catch(setError)
+  const load = () => Promise.all([api('/org/details'), api('/org/cc-catalogue'), api('/org/gaps')]).then(([x, c, g]) => { setD(x); setCat(c); setGaps(g) }).catch(setError)
   useEffect(() => { load(); api('/org/states').then(setStates).catch(setError) }, [])
   let pending = null
   const setPendingNote = (t) => { pending = t }
@@ -158,7 +213,7 @@ export function OrgMasters({ ctx }) {
   const setF = (patch) => setEdit({ ...edit, form: { ...edit.form, ...patch } })
   const inp = (k, extra = {}) => ({ value: F[k] ?? '', onChange: (e) => setF({ [k]: extra.upper ? e.target.value.toUpperCase() : e.target.value }), ...(extra.props || {}) })
 
-  if (!d || !cat) return <div><ErrorBox error={error} /><p className="muted">Loading…</p></div>
+  if (!d || !cat || !gaps) return <div><ErrorBox error={error} /><p className="muted">Loading…</p></div>
   const units = d.segments.filter((s) => s.kind === 'unit')
   const products = d.segments.filter((s) => s.kind === 'product')
 
@@ -407,6 +462,25 @@ export function OrgMasters({ ctx }) {
   })()
 
   /* ------------------------------------------------ tables */
+  const pcGaps = gaps.coverage.filter((c) => c.status === 'none' || c.status === 'only_inactive')
+  const errors = gaps.gaps.filter((g) => g.severity === 'error')
+  const GapBanner = ({ objects }) => {
+    const list = errors.filter((g) => objects.includes(g.object))
+    if (!list.length) return null
+    return (
+      <div className="alert warn gap-banner" role="status">
+        <b>{list.length} gap{list.length > 1 ? 's' : ''} to fix.</b>{' '}
+        {list.map((g) => {
+          const cov = g.object === 'profit_centre' && gaps.coverage.find((c) => c.profit_centre === g.code)
+          return (<span key={g.object + g.code} className="gap-item">
+            <span className="mono">{g.code}</span>: {g.issue}.
+            {cov && canEdit && <> <button className="link small" onClick={() => openSuggestions(cov.plant)}>Suggest cost centres</button></>}
+          </span>)
+        })}
+        {' '}<button className="link small" onClick={() => setTab('gaps')}>Status report</button>
+      </div>
+    )
+  }
   const addBtn = (kind, form, label) => canEdit && <button className="btn primary small" onClick={() => setEdit({ kind, mode: 'add', form })}>{label}</button>
   const body = {
     group: (
@@ -425,10 +499,13 @@ export function OrgMasters({ ctx }) {
       </div>),
     le: (<>
       <div className="tab-actions">{addBtn('le', { code: '', shortCode: '', name: '', pan: '', entityType: 'company', registrationNo: '', tan: '', incorporationDate: '', regAddress: { ...EMPTY_ADDR }, corpSame: true, corpAddress: { ...EMPTY_ADDR }, jvThresholdInr: '', cutoverDate: '' }, 'Add legal entity')}</div>
+      {(() => { const { st, set } = L('le'); const rows = applyList(d.legalEntities, st, LE_COLS, LE_TEXT); return (<>
+      <ListBar st={st} set={set} total={d.legalEntities.length} shown={rows.length} placeholder="Search code, name, PAN, CIN, TAN" />
       <table className="grid">
-        <thead><tr><th>LE</th><th>Short</th><th>Constitution</th><th>CIN / registration</th><th>PAN</th><th>TAN</th><th>Status</th><th></th></tr></thead>
+        <thead><tr><SortTh st={st} set={set} k="code">LE</SortTh><SortTh st={st} set={set} k="short">Short</SortTh><SortTh st={st} set={set} k="type">Constitution</SortTh><SortTh st={st} set={set} k="reg">CIN / registration</SortTh><SortTh st={st} set={set} k="pan">PAN</SortTh><th>TAN</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
         <tbody>
-          {d.legalEntities.map((e) => (<Fragment key={e.code}>
+          {!rows.length && <Empty cols={8} filtered />}
+          {rows.map((e) => (<Fragment key={e.code}>
             <tr className={!e.active ? 'tint' : ''}>
               <td><a href="#/org" onClick={(x) => { x.preventDefault(); setOpen(open === e.code ? null : e.code) }}><b>{e.code}</b></a> <span className="muted small">{e.name}</span></td>
               <td className="mono">{e.short_code}</td><td>{ENTITY_TYPES[e.entity_type]}</td><td className="mono small">{e.registration_no || '-'}</td>
@@ -453,13 +530,15 @@ export function OrgMasters({ ctx }) {
               </td></tr>)}
           </Fragment>))}
         </tbody>
-      </table>
+      </table></>) })()}
     </>),
     bp: (<>
       <div className="tab-actions">{addBtn('bp', { le: '', code: '', gstin: '', name: '', sapCode: '', tdsSection: '', address: { ...EMPTY_ADDR } }, 'Add GSTIN')}</div>
+      {(() => { const { st, set } = L('bp'); const rows = applyList(d.businessPlaces, st, BP_COLS, (b) => [b.code, b.name, b.le, b.gstin, b.state_code, states.find((x) => x.code === b.state_code)?.name, b.sap_code, b.tds_section, fmtAddr(b.address)].join(' ')); return (<>
+      <ListBar st={st} set={set} total={d.businessPlaces.length} shown={rows.length} placeholder="Search code, GSTIN, state, address" />
       <table className="grid">
-        <thead><tr><th>Business place</th><th>LE</th><th>GSTIN</th><th>State</th><th>SAP code</th><th>TDS section</th><th>Address</th><th>Status</th><th></th></tr></thead>
-        <tbody>{d.businessPlaces.map((b) => (
+        <thead><tr><SortTh st={st} set={set} k="code">Business place</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="gstin">GSTIN</SortTh><SortTh st={st} set={set} k="state">State</SortTh><th>SAP code</th><th>TDS section</th><th>Address</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
+        <tbody>{!rows.length && <Empty cols={9} filtered />}{rows.map((b) => (
           <tr key={b.code} className={!b.active ? 'tint' : ''}>
             <td><b>{b.code}</b> <span className="muted small">{b.name}</span></td><td>{b.le}</td><td className="mono">{b.gstin}</td>
             <td>{b.state_code} {states.find((s) => s.code === b.state_code)?.abbr}</td><td className="mono">{b.sap_code || '-'}</td><td className="mono">{b.tds_section || '-'}</td>
@@ -468,13 +547,16 @@ export function OrgMasters({ ctx }) {
               onEdit={() => setEdit({ kind: 'bp', mode: 'edit', key: b.code, form: { le: b.le, code: b.code, gstin: b.gstin, name: b.name, sapCode: b.sap_code || '', tdsSection: b.tds_section || '', address: b.address || { ...EMPTY_ADDR, stateCode: b.state_code } } })}
               onToggle={() => toggle('business-places', b.code, b.active)} onDelete={() => remove(`/org/business-places/${b.code}`, b.code)} /></td>
           </tr>))}</tbody>
-      </table>
+      </table></>) })()}
     </>),
     plant: (<>
       <div className="tab-actions">{addBtn('plant', { le: '', businessPlace: '', number: '', name: '', nameTouched: false, function: '', contactName: '', contactPhone: '', segment: '', productGroup: '', departments: [], deptTouched: false, address: { ...EMPTY_ADDR } }, 'Add plant')}</div>
+      <GapBanner objects={['plant']} />
+      {(() => { const { st, set } = L('plant'); const rows = applyList(d.plants, st, PLANT_COLS, (p) => [p.code, p.name, p.le, p.business_place, p.function, PLANT_FUNCTIONS[p.function], p.profit_centre, (p.departments || []).join(' '), fmtAddr(p.address)].join(' ')); return (<>
+      <ListBar st={st} set={set} total={d.plants.length} shown={rows.length} placeholder="Search code, name, function, city" gaps="Without profit centre or departments" />
       <table className="grid">
-        <thead><tr><th>Plant</th><th>Name</th><th>LE</th><th>GSTIN</th><th>Function</th><th>Profit centre</th><th>Departments</th><th>Address</th><th>Status</th><th></th></tr></thead>
-        <tbody>{d.plants.map((p) => (
+        <thead><tr><SortTh st={st} set={set} k="code">Plant</SortTh><SortTh st={st} set={set} k="name">Name</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="bp">GSTIN</SortTh><SortTh st={st} set={set} k="fn">Function</SortTh><SortTh st={st} set={set} k="pc">Profit centre</SortTh><th>Departments</th><SortTh st={st} set={set} k="city">Address</SortTh><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
+        <tbody>{!rows.length && <Empty cols={10} filtered />}{rows.map((p) => (
           <tr key={p.code} className={!p.active ? 'tint' : ''}>
             <td className="mono">{p.code}</td><td>{p.name}</td><td>{p.le}</td><td>{p.business_place}</td>
             <td>{p.function ? <>{p.function} <span className="muted small">{PLANT_FUNCTIONS[p.function]}</span></> : '-'}</td>
@@ -486,13 +568,15 @@ export function OrgMasters({ ctx }) {
               onToggle={() => toggle('plants', p.code, p.active)} onDelete={() => remove(`/org/plants/${p.code}`, p.code)}
               extra={p.profit_centre ? <button className="link small" onClick={() => openSuggestions(p.code)}>Cost centres</button> : null} /></td>
           </tr>))}</tbody>
-      </table>
+      </table></>) })()}
     </>),
     ...Object.fromEntries([['seg', units, 'unit', 'Add segment'], ['pg', products, 'product', 'Add product group']].map(([k, list, kind, label]) => [k, (<>
       <div className="tab-actions">{addBtn(k, { code: '', name: '', description: '' }, label)}</div>
+      {(() => { const { st, set } = L(k); const rows = applyList(list, st, SEG_COLS, (x) => [x.code, x.name, x.description].join(' ')); return (<>
+      <ListBar st={st} set={set} total={list.length} shown={rows.length} placeholder="Search letter, name, definition" />
       <table className="grid">
-        <thead><tr><th>Letter</th><th>Name</th><th>Definition</th><th className="num">Profit centres</th><th>Status</th><th></th></tr></thead>
-        <tbody>{list.map((s) => (
+        <thead><tr><SortTh st={st} set={set} k="code">Letter</SortTh><SortTh st={st} set={set} k="name">Name</SortTh><th>Definition</th><SortTh st={st} set={set} k="pcs" className="num">Profit centres</SortTh><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
+        <tbody>{!rows.length && <Empty cols={6} filtered />}{rows.map((s) => (
           <tr key={s.code} className={!s.active ? 'tint' : ''}>
             <td className="mono"><b>{s.code}</b></td><td>{s.name}</td><td className="small">{s.description || <span className="bad-text">definition missing</span>}</td>
             <td className="num">{s.profit_centres}</td><td><Status active={s.active} /></td>
@@ -500,30 +584,37 @@ export function OrgMasters({ ctx }) {
               onEdit={() => setEdit({ kind: k, mode: 'edit', key: s.code, form: { code: s.code, name: s.name, description: s.description || '' } })}
               onToggle={() => toggle(`segments-${kind}`, s.code, s.active)} onDelete={() => remove(`/org/segments/${kind}/${s.code}`, s.code)} /></td>
           </tr>))}</tbody>
-      </table>
+      </table></>) })()}
     </>)])),
     pc: (<>
       <div className="tab-actions">{addBtn('pc', { plant: '', segment: '', productGroup: '', name: '', description: '' }, 'Add profit centre')}</div>
+      <GapBanner objects={['profit_centre', 'plant']} />
+      {(() => { const { st, set } = L('pc'); const rows = applyList(d.profitCentres, st, { ...PC_COLS, __gap: (p) => pcGaps.some((g) => g.profit_centre === p.code) }, (p) => [p.code, p.name, p.plant, p.segment, p.product_group, p.le, units.find((x) => x.code === p.segment)?.name, products.find((x) => x.code === p.product_group)?.name].join(' ')); return (<>
+      <ListBar st={st} set={set} total={d.profitCentres.length} shown={rows.length} placeholder="Search code, plant, segment, product group" gaps="Without an active cost centre" />
       <table className="grid">
-        <thead><tr><th>Profit centre</th><th>Plant</th><th>Segment</th><th>Product group</th><th>LE</th><th className="num">Cost centres</th><th>Status</th><th></th></tr></thead>
-        <tbody>{d.profitCentres.map((p) => (
+        <thead><tr><SortTh st={st} set={set} k="code">Profit centre</SortTh><SortTh st={st} set={set} k="plant">Plant</SortTh><SortTh st={st} set={set} k="seg">Segment</SortTh><SortTh st={st} set={set} k="pg">Product group</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="ccs" className="num">Cost centres</SortTh><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
+        <tbody>{!rows.length && <Empty cols={8} filtered />}{rows.map((p) => (
           <tr key={p.code} className={!p.active ? 'tint' : ''}>
             <td><span className="mono"><b>{p.code}</b></span> <span className="muted small">{p.name}</span></td><td className="mono">{p.plant}</td>
             <td>{p.segment} <span className="muted small">{units.find((s) => s.code === p.segment)?.name}</span></td>
             <td>{p.product_group} <span className="muted small">{products.find((s) => s.code === p.product_group)?.name}</span></td>
-            <td>{p.le}</td><td className="num">{p.cost_centres}</td><td><Status active={p.active} /></td>
+            <td>{p.le}</td><td className="num">{(() => { const cv = gaps.coverage.find((c) => c.profit_centre === p.code); return cv && (cv.status === 'none' || cv.status === 'only_inactive')
+              ? <span className="bad-text" title="Expense and income cannot be posted without an active cost centre">{cv.cc_active} · gap</span> : (cv?.cc_active ?? p.cost_centres) })()}</td><td><Status active={p.active} /></td>
             <td><RowActions canEdit={canEdit} active={p.active}
               onEdit={() => setEdit({ kind: 'pc', mode: 'edit', key: p.code, form: { plant: p.plant, segment: p.segment, productGroup: p.product_group, name: p.name, description: p.description || '' } })}
               onToggle={() => toggle('profit-centres', p.code, p.active)} onDelete={() => remove(`/org/profit-centres/${p.code}`, p.code)} /></td>
           </tr>))}</tbody>
-      </table>
+      </table></>) })()}
     </>),
     dept: (() => {
-      const list = d.departments
-      const move = (i, dir) => { const l = list.map((x) => x.letter); const j = i + dir; [l[i], l[j]] = [l[j], l[i]]
+      const all = d.departments
+      const { st, set } = L('dept')
+      const list = applyList(all, st, {}, (x) => [x.letter, x.name, x.description].join(' '))
+      const filtered = list.length !== all.length
+      const move = (i, dir) => { const l = all.map((x) => x.letter); const j = i + dir; [l[i], l[j]] = [l[j], l[i]]
         run(() => api('/org/departments-order', { method: 'PUT', body: { letters: l } }), 'Order saved.') }
       const giveTo = (le, letter, on) => {
-        const cur = list.filter((x) => x.legal_entities.includes(le)).map((x) => x.letter)
+        const cur = all.filter((x) => x.legal_entities.includes(le)).map((x) => x.letter)
         const letters = on ? [...cur, letter] : cur.filter((x) => x !== letter)
         run(() => api(`/org/legal-entities/${le}/departments`, { method: 'PUT', body: { letters } }), `${letter} ${on ? 'given to' : 'withdrawn from'} ${le}.`)
       }
@@ -532,6 +623,8 @@ export function OrgMasters({ ctx }) {
           the two digits after the letter in a cost centre code carry up to 100 departments or cost centres within each, e.g. <span className="mono">D01</span> Accounts, <span className="mono">D02</span> Taxation.
           Tick a legal entity's column to let it use the department; its plants and cost centres can then use it. A department in use at an entity cannot be withdrawn from it.</div>
         <div className="tab-actions">{addBtn('dept', { letter: '', name: '', description: '' }, 'Add department')}</div>
+        <ListBar st={st} set={set} total={all.length} shown={list.length} placeholder="Search letter, name, definition" />
+        {filtered && <p className="muted small">Clear the search to change the order.</p>}
         <table className="grid">
           <thead><tr><th>Order</th><th>Letter</th><th>Name and definition</th>
             {d.legalEntities.map((e) => <th key={e.code} className="c" title={e.name}>{e.code}</th>)}
@@ -539,8 +632,8 @@ export function OrgMasters({ ctx }) {
           <tbody>{list.map((x, i) => (
             <tr key={x.letter} className={!x.active ? 'tint' : ''}>
               <td className="nowrap">{canEdit && <>
-                <button className="link small" disabled={i === 0 || busy} onClick={() => move(i, -1)} aria-label={`Move ${x.letter} up`}>↑</button>
-                <button className="link small" disabled={i === list.length - 1 || busy} onClick={() => move(i, 1)} aria-label={`Move ${x.letter} down`}>↓</button></>}</td>
+                <button className="link small" disabled={filtered || i === 0 || busy} onClick={() => move(i, -1)} aria-label={`Move ${x.letter} up`}>↑</button>
+                <button className="link small" disabled={filtered || i === all.length - 1 || busy} onClick={() => move(i, 1)} aria-label={`Move ${x.letter} down`}>↓</button></>}</td>
               <td className="mono"><b>{x.letter}</b></td>
               <td>{x.name}{x.description ? <div className="muted small">{x.description}</div> : <div className="bad-text small">definition missing</div>}</td>
               {d.legalEntities.map((e) => (
@@ -559,10 +652,13 @@ export function OrgMasters({ ctx }) {
     cc: (<>
       <div className="explain">A cost centre code reads <span className="cc-code"><span className="seg s0">nn</span><span className="seg s1">cc</span><span className="seg s2">s</span><span className="seg s3">p</span><span className="seg s4">dxx</span></span>:
         plant number · legal entity short code · segment · product group · department letter and number. Hover over a part to see what it stands for.</div>
+      <GapBanner objects={['profit_centre']} />
       <div className="tab-actions">{addBtn('cc', { profitCentre: '', department: '', num: '', name: '', description: '' }, 'Add cost centre')}</div>
+      {(() => { const { st, set } = L('cc'); const rows = applyList(d.costCentres, st, { ...CC_COLS, __gap: (c) => !c.description }, (c) => [c.code, c.name, c.description, c.dept_letter, c.department, c.profit_centre, d.profitCentres.find((p) => p.code === c.profit_centre)?.plant].join(' ')); return (<>
+      <ListBar st={st} set={set} total={d.costCentres.length} shown={rows.length} placeholder="Search code, name, definition, department, profit centre" gaps="Definition missing" />
       <table className="grid">
-        <thead><tr><th>Cost centre</th><th>Name and definition</th><th>Department</th><th>Profit centre</th><th>Status</th><th></th></tr></thead>
-        <tbody>{d.costCentres.map((c) => (
+        <thead><tr><SortTh st={st} set={set} k="code">Cost centre</SortTh><SortTh st={st} set={set} k="name">Name and definition</SortTh><SortTh st={st} set={set} k="dept">Department</SortTh><SortTh st={st} set={set} k="pc">Profit centre</SortTh><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
+        <tbody>{!rows.length && <Empty cols={6} filtered={d.costCentres.length > 0} />}{rows.map((c) => (
           <tr key={c.code} className={!c.active ? 'tint' : ''}>
             <td><CcCode code={c.code} d={d} cat={cat} /></td>
             <td>{c.name}{c.description ? <div className="muted small">{c.description}</div> : <div className="bad-text small">definition missing</div>}</td>
@@ -570,10 +666,52 @@ export function OrgMasters({ ctx }) {
             <td><Status active={c.active} /></td>
             <td><RowActions canEdit={canEdit} active={c.active}
               onEdit={() => setEdit({ kind: 'cc', mode: 'edit', key: c.code, form: { profitCentre: c.profit_centre, department: c.dept_letter, num: c.code.slice(-2), name: c.name, description: c.description || '' } })}
-              onToggle={() => toggle('cost-centres', c.code, c.active)} onDelete={() => remove(`/org/cost-centres/${c.code}`, c.code)} /></td>
+              onToggle={() => toggle('cost-centres', c.code, c.active)} onDelete={() => remove(`/org/cost-centres/${c.code}`, c.code)}
+              deleteNote="Not the last active cost centre of an active profit centre" /></td>
           </tr>))}</tbody>
-      </table>
+      </table></>) })()}
     </>),
+    gaps: (() => {
+      const { st, set } = L('gaps')
+      const rows = applyList(gaps.coverage, st, { ...COVERAGE_COLS, __gap: (c) => c.status === 'none' || c.status === 'only_inactive' || c.departments_open.length > 0 },
+        (c) => [c.profit_centre, c.name, c.plant, c.le, COVERAGE_STATUS[c.status][1], c.departments_open.join(' ')].join(' '))
+      const active = gaps.coverage.filter((c) => c.active)
+      const covered = active.filter((c) => c.status === 'ok').length
+      const warnings = gaps.gaps.filter((g) => g.severity === 'warning')
+      return (<>
+        <div className="report-tiles">
+          <div className={`tile ${covered === active.length ? 'good' : 'bad'}`}><div className="tile-num">{covered} / {active.length}</div><div className="small">active profit centres with a cost centre</div></div>
+          <div className="tile"><div className="tile-num">{d.costCentres.filter((c) => c.active).length}</div><div className="small">active cost centres</div></div>
+          <div className={`tile ${errors.length ? 'bad' : 'good'}`}><div className="tile-num">{errors.length}</div><div className="small">{errors.length === 1 ? 'gap' : 'gaps'} to fix</div></div>
+          <div className="tile"><div className="tile-num">{warnings.length}</div><div className="small">{warnings.length === 1 ? 'warning' : 'warnings'}</div></div>
+        </div>
+        <h3>Cost centre coverage by profit centre</h3>
+        <ListBar st={st} set={set} total={gaps.coverage.length} shown={rows.length} placeholder="Search profit centre, plant, status" gaps="Gaps and open departments" />
+        <table className="grid">
+          <thead><tr><SortTh st={st} set={set} k="pc">Profit centre</SortTh><SortTh st={st} set={set} k="plant">Plant</SortTh><SortTh st={st} set={set} k="le">LE</SortTh>
+            <SortTh st={st} set={set} k="cc" className="num">Active cost centres</SortTh><th className="num">Inactive</th><th>Departments covered</th><th>Departments without one</th><SortTh st={st} set={set} k="status">Status</SortTh><th></th></tr></thead>
+          <tbody>{!rows.length && <Empty cols={9} filtered />}{rows.map((c) => (
+            <tr key={c.profit_centre} className={c.status === 'none' || c.status === 'only_inactive' ? 'gap-row' : !c.active ? 'tint' : ''}>
+              <td><span className="mono"><b>{c.profit_centre}</b></span> <span className="muted small">{c.name}</span></td><td className="mono">{c.plant}</td><td>{c.le}</td>
+              <td className="num">{c.cc_active}</td><td className="num">{c.cc_inactive || ''}</td>
+              <td>{c.departments_covered.map((l) => <span key={l} className="chip">{l}</span>)}</td>
+              <td>{c.departments_open.length ? c.departments_open.map((l) => <span key={l} className="chip warn" title={cat.departments.find((x) => x.letter === l)?.name}>{l}</span>) : <span className="muted small">none</span>}</td>
+              <td><span className={`status ${COVERAGE_STATUS[c.status][0]}`}>{COVERAGE_STATUS[c.status][1]}</span></td>
+              <td>{canEdit && c.active && (c.status !== 'ok' || c.departments_open.length > 0) && <button className="link small" onClick={() => openSuggestions(c.plant)}>Suggest cost centres</button>}</td>
+            </tr>))}</tbody>
+        </table>
+        <h3>All gaps and warnings</h3>
+        {!gaps.gaps.length ? <div className="alert ok">No gaps: every active profit centre has a cost centre and every definition is filled in.</div> : (
+          <table className="grid">
+            <thead><tr><th>Severity</th><th>Object</th><th>Code</th><th>What is missing</th><th>How to fix</th></tr></thead>
+            <tbody>{gaps.gaps.map((g) => (
+              <tr key={g.object + g.code + g.issue}>
+                <td><span className={`status ${g.severity === 'error' ? 'bad' : 'warn'}`}>{g.severity === 'error' ? 'Gap' : 'Warning'}</span></td>
+                <td>{OBJ_LABEL[g.object] || g.object}</td><td className="mono">{g.code}</td><td>{g.issue}</td><td className="small">{g.fix}</td>
+              </tr>))}</tbody>
+          </table>)}
+      </>)
+    })(),
     cat: (() => {
       const plantOf = (pc) => d.plants.find((p) => p.code === pc.plant)
       const fitsPc = (t, pc) => { const pl = plantOf(pc); return (!t.unit_segments?.length || t.unit_segments.includes(pc.segment))
@@ -596,11 +734,13 @@ export function OrgMasters({ ctx }) {
             ({plantOf(ex)?.function}) becomes cost centre <b className="mono">{ex.code}{exT.letter}{exT.num}</b>.</>}
         </div>
         <div className="tab-actions">{addBtn('tpl', { letter: 'A', num: '', name: '', description: '', unitSegments: '', plantFunctions: [] }, 'Add template')}</div>
+        {(() => { const { st, set } = L('cat'); const rows = applyList(cat.templates, st, TPL_COLS, (t) => [t.letter + t.num, t.name, t.description, cat.departments.find((x) => x.letter === t.letter)?.name, (t.plant_functions || []).join(' '), (t.unit_segments || []).join(' ')].join(' ')); return (<>
+        <ListBar st={st} set={set} total={cat.templates.length} shown={rows.length} placeholder="Search code, name, definition, function" />
         <table className="grid">
-          <thead><tr><th>Code</th><th>Department</th><th>Name and definition</th><th>Plant functions</th><th>Segments</th><th>Offered to</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><SortTh st={st} set={set} k="code">Code</SortTh><SortTh st={st} set={set} k="dept">Department</SortTh><SortTh st={st} set={set} k="name">Name and definition</SortTh><th>Plant functions</th><th>Segments</th><th>Offered to</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
           <tbody>
-            {!cat.templates.length && <tr><td colSpan={8} className="empty">No templates yet.</td></tr>}
-            {cat.templates.map((t) => (
+            {!rows.length && <Empty cols={8} filtered={cat.templates.length > 0} />}
+            {rows.map((t) => (
               <tr key={t.letter + t.num} className={!t.active ? 'tint' : ''}>
                 <td className="mono"><b>{t.letter}{t.num}</b></td><td>{cat.departments.find((x) => x.letter === t.letter)?.name}</td>
                 <td>{t.name}{t.description ? <div className="muted small">{t.description}</div> : <div className="bad-text small">definition missing</div>}</td>
@@ -613,7 +753,7 @@ export function OrgMasters({ ctx }) {
                   onToggle={() => run(() => api('/org/cc-catalogue/templates', { method: 'POST', body: { letter: t.letter, num: t.num, name: t.name, description: t.description, unitSegments: t.unit_segments, plantFunctions: t.plant_functions, active: !t.active } }), `Template ${t.letter}${t.num} ${t.active ? 'deactivated' : 'activated'}.`)} /></td>
               </tr>))}
           </tbody>
-        </table>
+        </table></>) })()}
         {cat.templates.length > 0 && (
           <div className="card">
             <h3>Create from catalogue</h3>
@@ -637,7 +777,7 @@ export function OrgMasters({ ctx }) {
     <section>
       <div className="page-head"><h1>Organisation structure <small>OX18</small></h1></div>
       <div className="tabs" role="tablist">
-        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setEdit(null); setNote(null); setError(null) }}>{l}</button>)}
+        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setEdit(null); setNote(null); setError(null) }}>{l}{k === 'gaps' && errors.length > 0 && <span className="badge bad" aria-label={`${errors.length} gaps`}>{errors.length}</span>}</button>)}
       </div>
       <p className="muted small tab-help">{TAB_HELP[tab]}</p>
       <ErrorBox error={error} />

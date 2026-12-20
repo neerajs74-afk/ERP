@@ -56,13 +56,14 @@ describe('Organisation structure and cost centre catalogue', () => {
     expect(sug.body).toMatchObject({ function: 'COF', profitCentre: '01XZPE', departments: ['A', 'B', 'H'] });
     expect(sug.body.suggestions.map((x: any) => x.template)).toEqual(['A01', 'A02', 'B01', 'B02', 'B04', 'H01', 'H02']);
     expect(sug.body.suggestions.find((x: any) => x.template === 'B01')).toMatchObject({ code: '01XZPEB01', already: true });
+    expect(sug.body.suggestions.filter((x: any) => x.already).map((x: any) => x.template)).toEqual(['A01', 'B01', 'H01']);   // seed
     expect(sug.body.suggestions.find((x: any) => x.template === 'B02').description).toMatch(/Testing of seed/);
     const bad = await http().post('/api/v1/org/profit-centres/01XZPE/cost-centres/generate').set(as(U.fc)).send({ templates: ['K01'] }).expect(422);
     expect(bad.body.code).toBe('ERP-ORG-033');
     const some = await http().post('/api/v1/org/profit-centres/01XZPE/cost-centres/generate').set(as(U.fc)).send({ templates: ['B02', 'H02'] }).expect(201);
     expect(some.body.created).toBe(2);
     const rest = await http().post('/api/v1/org/profit-centres/01XZPE/cost-centres/generate').set(as(U.fc)).send({}).expect(201);
-    expect(rest.body.created).toBe(4);   // A01 A02 B04 H01
+    expect(rest.body.created).toBe(2);   // A02 B04 (the seed has A01 B01 H01)
     const cc = await http().get('/api/v1/org/cost-centres?pc=01XZPE').set(as(U.maker)).expect(200);
     expect(cc.body.map((c: any) => c.code)).toEqual(['01XZPEA01', '01XZPEA02', '01XZPEB01', '01XZPEB02', '01XZPEB04', '01XZPEH01', '01XZPEH02']);
     const d = await http().get('/api/v1/org/details').set(as(U.maker)).expect(200);
