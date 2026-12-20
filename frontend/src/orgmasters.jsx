@@ -23,9 +23,9 @@ const TAB_HELP = {
   seg: 'Segments state the types of business of this group (production, packaging, trading, admin ...). One capital letter each.',
   pg: 'Product groups state the product lines of business (edible oil, agri commodity ...), as set by the implementation in-charge.',
   pc: 'A profit centre is the segment and product group a plant has adopted. Each plant adopts exactly one; its code = plant + segment + product group.',
-  cc: 'Cost centres sit under a profit centre: code = profit centre + department letter + two digits.',
+  cc: 'A cost centre is a catalogue entry (department letter + two digits, with its name and definition) allocated to a profit centre: code = profit centre + entry. Allocate them here or from a plant; change names in the catalogue.',
   dept: 'The group keeps one list of departments (functional areas, one letter each; the cost centre\'s two digits are the departments or cost centres within it) and decides which legal entities may use each.',
-  cat: 'Standard cost centres by department, copied to a profit centre with “Create from catalogue”.',
+  cat: 'The master list of cost centres: for each department letter, its own numbered entries with a name and definition. Cost centres are allocated from these entries; a change here updates every allocation.',
   gaps: 'What is missing in the organisation masters. Every active profit centre needs at least one active cost centre, because expense and income lines are posted to a cost centre.',
 }
 
@@ -221,9 +221,10 @@ export function OrgMasters({ ctx }) {
         : run(() => api(`/org/profit-centres/${key}`, { method: 'PUT', body }), 'Profit centre saved.')
     }
     if (kind === 'cc') {
-      return mode === 'add'
-        ? run(() => api('/org/cost-centres', { method: 'POST', body: { profitCentre: F.profitCentre, department: F.department, num: F.num, name: F.name, description: blankToNull(F.description) } }), `Cost centre ${F.profitCentre}${F.department}${F.num} added.`)
-        : run(() => api(`/org/cost-centres/${key}`, { method: 'PUT', body: { name: F.name, description: blankToNull(F.description) } }), `${key} saved.`)
+      return run(async () => {
+        const r = await api('/org/cost-centres', { method: 'POST', body: { profitCentre: F.profitCentre, entries: F.pick } })
+        setPendingNote(`${r.allocated} cost centre${r.allocated === 1 ? '' : 's'} allocated to ${F.profitCentre}: ${r.codes.join(', ')}.`)
+      }, null)
     }
     if (kind === 'dept') {
       const body = { name: F.name, description: blankToNull(F.description) }
@@ -258,11 +259,11 @@ export function OrgMasters({ ctx }) {
     const isAdd = edit.mode === 'add'
     const titles = { group: 'Group details', le: isAdd ? 'New legal entity' : `Legal entity ${edit.key}`, bp: isAdd ? 'New GSTIN' : `GSTIN ${edit.key}`,
       plant: isAdd ? 'New plant' : `Plant ${edit.key}`, seg: isAdd ? 'New segment' : `Segment ${edit.key}`, pg: isAdd ? 'New product group' : `Product group ${edit.key}`,
-      dept: isAdd ? 'New department' : `Department ${edit.key}`, pc: isAdd ? 'New profit centre' : `Profit centre ${edit.key}`, cc: isAdd ? 'New cost centre' : `Cost centre ${edit.key}`, sug: `Suggested cost centres for plant ${edit.key}`, tpl: isAdd ? 'New catalogue template' : `Catalogue template ${edit.key}` }
+      dept: isAdd ? 'New department' : `Department ${edit.key}`, pc: isAdd ? 'New profit centre' : `Profit centre ${edit.key}`, cc: 'Allocate cost centres from the catalogue', sug: `Suggested cost centres for plant ${edit.key}`, tpl: isAdd ? 'New catalogue template' : `Catalogue template ${edit.key}` }
     const shortOf = (le) => d.legalEntities.find((e) => e.code === le)?.short_code || ''
     return (
-      <Panel title={titles[edit.kind]} onCancel={() => setEdit(null)} onSave={save} busy={busy || (edit.kind === 'sug' && !F.pick?.length)}
-             saveLabel={edit.kind === 'sug' ? `Create selected (${F.pick?.length || 0})` : 'Save'}>
+      <Panel title={titles[edit.kind]} onCancel={() => setEdit(null)} onSave={save} busy={busy || ((edit.kind === 'sug' || edit.kind === 'cc') && !F.pick?.length)}
+             saveLabel={edit.kind === 'sug' ? `Create selected (${F.pick?.length || 0})` : edit.kind === 'cc' ? `Allocate selected (${F.pick?.length || 0})` : 'Save'}>
         {edit.kind === 'group' && (<>
           <div className="form-grid">
             <Field label="Group code"><input value={F.code} disabled /></Field>
@@ -373,17 +374,47 @@ export function OrgMasters({ ctx }) {
             <Field label="Name" wide><input {...inp('name')} /></Field>
             <Field label="Description" wide><textarea rows={2} {...inp('description')} /></Field>
           </div>)}
-        {edit.kind === 'cc' && (
-          <div className="form-grid">
-            <Field label="Profit centre"><select disabled={!isAdd} {...inp('profitCentre')}><option value="">Choose…</option>{d.profitCentres.filter((p) => p.active).map((p) => <option key={p.code} value={p.code}>{p.code} · {p.name}</option>)}</select></Field>
-            <Field label="Department"><select disabled={!isAdd} {...inp('department')}><option value="">Choose…</option>{cat.departments.map((x) => <option key={x.letter} value={x.letter}>{x.letter} · {x.name}</option>)}</select></Field>
-            <Field label="Number"><input className="mono" maxLength={2} disabled={!isAdd} value={F.num ?? ''} onChange={(e) => {
-              const num = e.target.value.replace(/\D/g, '').slice(0, 2); const t = cat.templates.find((x) => x.letter === F.department && x.num === num)
-              setF({ num, ...(t && !F.name ? { name: t.name, description: t.description || '' } : {}) }) }} /></Field>
-            <Field label="Code"><input className="mono" disabled value={`${F.profitCentre || '······'}${F.department || '·'}${F.num || '··'}`} /></Field>
-            <Field label="Name" wide><input {...inp('name')} /></Field>
-            <Field label="Definition (what this cost centre covers)" wide><textarea rows={2} {...inp('description')} /></Field>
-          </div>)}
+        {edit.kind === 'cc' && (() => {
+          const pc = d.profitCentres.find((p) => p.code === F.profitCentre)
+          const deptsForLe = d.departments.filter((x) => x.active && (!pc || x.legal_entities.includes(pc.le)))
+          const entries = cat.templates.filter((t) => t.letter === F.department)
+          const taken = new Set(d.costCentres.filter((c) => c.profit_centre === F.profitCentre).map((c) => c.code.slice(-3)))
+          const pick = F.pick || []
+          const togglePick = (e) => setF({ pick: pick.includes(e) ? pick.filter((x) => x !== e) : [...pick, e] })
+          return (<>
+            <p className="muted small">A cost centre is a catalogue entry (department letter + number) allocated to a profit centre. Choose the profit centre and the department,
+              then tick the entries to allocate. Names and definitions come from the catalogue; to add or change an entry, use the <button type="button" className="link small" onClick={() => { setEdit(null); setTab('cat') }}>Cost centre catalogue</button>.</p>
+            <div className="form-grid">
+              <Field label="Profit centre"><select {...inp('profitCentre')} onChange={(e) => setF({ profitCentre: e.target.value, pick: [] })}>
+                <option value="">Choose…</option>{d.profitCentres.filter((p) => p.active).map((p) => <option key={p.code} value={p.code}>{p.code} · {p.name}</option>)}</select></Field>
+              <Field label="Department" hint={pc ? `departments the group gave ${pc.le}` : 'choose the profit centre first'}>
+                <select disabled={!pc} value={F.department || ''} onChange={(e) => setF({ department: e.target.value, pick: [] })}>
+                  <option value="">Choose…</option>
+                  {deptsForLe.map((x) => { const n = cat.templates.filter((t) => t.letter === x.letter && t.active).length
+                    return <option key={x.letter} value={x.letter}>{x.letter} · {x.name} ({n} {n === 1 ? 'entry' : 'entries'})</option> })}
+                </select></Field>
+            </div>
+            {pc && F.department && (
+              <fieldset className="pick-list">
+                <legend>Catalogue entries for {F.department} · {d.departments.find((x) => x.letter === F.department)?.name}</legend>
+                {!entries.length ? <p className="empty">No entries for this department yet. Add them in the cost centre catalogue.</p> : (
+                  <table className="grid">
+                    <thead><tr><th></th><th>Entry</th><th>Name and definition</th><th>Cost centre code</th><th></th></tr></thead>
+                    <tbody>{entries.map((t) => {
+                      const e = t.letter + t.num; const isTaken = taken.has(e)
+                      return (
+                        <tr key={e} className={isTaken || !t.active ? 'tint' : ''}>
+                          <td><input type="checkbox" aria-label={`Allocate ${e}`} disabled={isTaken || !t.active} checked={isTaken || pick.includes(e)} onChange={() => togglePick(e)} /></td>
+                          <td className="mono"><b>{e}</b></td>
+                          <td>{t.name}{t.description ? <div className="muted small">{t.description}</div> : <div className="small"><SevText sev="warning" tip="Add a definition in the catalogue">definition missing</SevText></div>}</td>
+                          <td className="mono">{pc.code}{e}</td>
+                          <td className="small">{isTaken ? <SevText sev="ok" tip={`${pc.code}${e} already exists`}>allocated</SevText> : !t.active ? <span className="muted">inactive entry</span> : ''}</td>
+                        </tr>)
+                    })}</tbody>
+                  </table>)}
+              </fieldset>)}
+          </>)
+        })()}
         {edit.kind === 'dept' && (
           <div className="form-grid">
             <Field label="Letter" hint="fixed once used: cost centre codes carry it"><input className="mono" maxLength={1} disabled={!isAdd} {...inp('letter', { upper: true })} /></Field>
@@ -626,7 +657,7 @@ export function OrgMasters({ ctx }) {
       <div className="explain">A cost centre code reads <span className="cc-code"><span className="seg s0">nn</span><span className="seg s1">cc</span><span className="seg s2">s</span><span className="seg s3">p</span><span className="seg s4">dxx</span></span>:
         plant number · legal entity short code · segment · product group · department letter and number. Hover over a part to see what it stands for.</div>
       <GapBanner objects={['profit_centre']} />
-      <div className="tab-actions">{addBtn('cc', { profitCentre: '', department: '', num: '', name: '', description: '' }, 'Add cost centre')}</div>
+      <div className="tab-actions">{addBtn('cc', { profitCentre: '', department: '', pick: [] }, 'Allocate cost centres')}</div>
       {(() => { const { st, set } = L('cc'); const rows = applyList(d.costCentres, st, { ...CC_COLS, __gap: (c) => !c.description }, (c) => [c.code, c.name, c.description, c.dept_letter, c.department, c.profit_centre, d.profitCentres.find((p) => p.code === c.profit_centre)?.plant].join(' ')); return (<>
       <ListBar st={st} set={set} total={d.costCentres.length} shown={rows.length} placeholder="Search code, name, definition, department, profit centre" gaps="Definition missing" />
       <table className="grid">
@@ -638,7 +669,6 @@ export function OrgMasters({ ctx }) {
             <td>{c.dept_letter ? `${c.dept_letter} · ${c.department}` : '-'}</td><td className="mono">{c.profit_centre}</td>
             <td><Status active={c.active} /></td>
             <td><RowActions canEdit={canEdit} active={c.active}
-              onEdit={() => setEdit({ kind: 'cc', mode: 'edit', key: c.code, form: { profitCentre: c.profit_centre, department: c.dept_letter, num: c.code.slice(-2), name: c.name, description: c.description || '' } })}
               onToggle={() => toggle('cost-centres', c.code, c.active)} onDelete={() => remove(`/org/cost-centres/${c.code}`, c.code)}
               deleteNote="Not the last active cost centre of an active profit centre" /></td>
           </tr>))}</tbody>
@@ -670,9 +700,9 @@ export function OrgMasters({ ctx }) {
         {(() => { const { st, set } = L('cat'); const rows = applyList(cat.templates, st, TPL_COLS, (t) => [t.letter + t.num, t.name, t.description, cat.departments.find((x) => x.letter === t.letter)?.name, (t.plant_functions || []).join(' '), (t.unit_segments || []).join(' ')].join(' ')); return (<>
         <ListBar st={st} set={set} total={cat.templates.length} shown={rows.length} placeholder="Search code, name, definition, function" />
         <table className="grid">
-          <thead><tr><SortTh st={st} set={set} k="code">Code</SortTh><SortTh st={st} set={set} k="dept">Department</SortTh><SortTh st={st} set={set} k="name">Name and definition</SortTh><th>Plant functions</th><th>Segments</th><th>Offered to</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
+          <thead><tr><SortTh st={st} set={set} k="code">Code</SortTh><SortTh st={st} set={set} k="dept">Department</SortTh><SortTh st={st} set={set} k="name">Name and definition</SortTh><th>Plant functions</th><th>Segments</th><th title="Plants whose function and departments suit this entry">Suggested for</th><th>Allocated to</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
           <tbody>
-            {!rows.length && <Empty cols={8} filtered={cat.templates.length > 0} />}
+            {!rows.length && <Empty cols={9} filtered={cat.templates.length > 0} />}
             {rows.map((t) => (
               <tr key={t.letter + t.num} className={!t.active ? 'tint' : ''}>
                 <td className="mono"><b>{t.letter}{t.num}</b></td><td>{cat.departments.find((x) => x.letter === t.letter)?.name}</td>
@@ -680,6 +710,7 @@ export function OrgMasters({ ctx }) {
                 <td>{t.plant_functions?.length ? t.plant_functions.map((c) => <span key={c} className="chip" title={PLANT_FUNCTIONS[c]}>{c}</span>) : <span className="muted">all</span>}</td>
                 <td>{t.unit_segments?.length ? t.unit_segments.map((c) => <span key={c} className="chip" title={units.find((u) => u.code === c)?.name}>{c}</span>) : <span className="muted">all</span>}</td>
                 <td className="mono small">{d.profitCentres.filter((p) => fitsPc(t, p)).map((p) => p.plant).join(' ') || <span className="muted">no plant yet</span>}</td>
+                <td className="mono small">{(() => { const at = d.costCentres.filter((c) => c.code.endsWith(t.letter + t.num) && c.dept_letter === t.letter).map((c) => c.profit_centre); return at.length ? at.join(' ') : <span className="muted">-</span> })()}</td>
                 <td><Status active={t.active} /></td>
                 <td><RowActions canEdit={canEdit} active={t.active}
                   onEdit={() => setEdit({ kind: 'tpl', mode: 'edit', key: `${t.letter}${t.num}`, form: { letter: t.letter, num: t.num, name: t.name, description: t.description || '', unitSegments: (t.unit_segments || []).join(', '), plantFunctions: t.plant_functions || [], active: t.active } })}

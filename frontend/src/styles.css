@@ -320,3 +320,5 @@ table.matrix td.c .dot { color: #c0c4cc; }
 @media print { .side, .top, .tabs, .list-bar, .no-print, .row-actions { display: none !important; } }
 .badge.warn-badge { background: #fff4e0; color: #9a5b00; margin-left: 6px; text-transform: none; }
 .chip.bad-chip { background: #fdecec; color: #b42318; }
+fieldset.pick-list { border: 1px solid var(--line, #e5e7eb); border-radius: 8px; padding: 8px 12px 12px; margin: 10px 0 4px; }
+fieldset.pick-list legend { font-weight: 600; padding: 0 6px; }

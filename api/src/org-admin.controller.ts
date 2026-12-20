@@ -72,9 +72,10 @@ const PcIn = z.object({
   name: z.string().min(2).max(80), description: opt(z.string().max(300)),
 });
 const CcIn = z.object({
-  profitCentre: z.string(), department: z.string().regex(/^[A-Z]$/), num: z.string().regex(/^[0-9]{2}$/), name: z.string().min(2).max(80),
-  description: z.string().max(400).optional().nullable(),
-});
+  profitCentre: z.string(),
+  entries: z.array(z.string().regex(/^[A-Z][0-9]{2}$/, 'catalogue entry: letter + two digits')).min(1).max(100).optional(),
+  department: z.string().regex(/^[A-Z]$/).optional(), num: z.string().regex(/^[0-9]{2}$/).optional(),   // one entry, older form
+}).refine((x) => x.entries || (x.department && x.num), { message: 'choose the catalogue entries to allocate' });
 const ActiveIn = z.object({ active: z.boolean() });
 const DeptIn = z.object({ letter: z.string().regex(/^[A-Z]$/, 'one capital letter'), name: z.string().min(2).max(60), description: z.string().max(400).optional().nullable() });
 
@@ -464,29 +465,24 @@ export class OrgAdminController {
   }
 
   // ---------------------------------------------------------------- cost centres
+  /** Allocate catalogue entries (dxx) to a profit centre. Name and definition come from the catalogue. */
   @Post('cost-centres')
   addCc(@Ctx() ctx: RequestContext, @Body() body: unknown) {
     const cc = CcIn.parse(body);
+    const entries = cc.entries ?? (cc.department && cc.num ? [`${cc.department}${cc.num}`] : []);
     return this.db.withContext(ctx, async (c) => {
-      await requireMaster(c);
-      return (await c.query(
-        `INSERT INTO cost_centre (tenant_id, le_id, pc_id, code, name, description)
-         SELECT current_tenant(), pl.le_id, pc.pc_id, pc.code || $2 || $3, $4, $5
-           FROM profit_centre pc JOIN plant pl ON pl.plant_id = pc.plant_id WHERE pc.code = $1 RETURNING code`,
-        [cc.profitCentre, cc.department, cc.num, cc.name, cc.description?.trim() || null])).rows[0]
-        ?? (() => { throw new NotFoundException({ code: 'ERP-ORG-031', message: `profit centre ${cc.profitCentre} not found` }); })();
+      const pc = (await c.query(`SELECT pc_id FROM profit_centre WHERE code = $1`, [cc.profitCentre])).rows[0];
+      if (!pc) throw new NotFoundException({ code: 'ERP-ORG-031', message: `profit centre ${cc.profitCentre} not found` });
+      const n = (await c.query(`SELECT allocate_cost_centres($1, $2::text[]) AS n`, [pc.pc_id, entries])).rows[0].n;
+      return { profitCentre: cc.profitCentre, allocated: n, codes: entries.map((e) => `${cc.profitCentre}${e}`) };
     });
   }
 
+  /** Name and definition belong to the catalogue entry: change them there. */
   @Put('cost-centres/:code')
-  changeCc(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
-    const b = z.object({ name: z.string().min(2).max(80), description: z.string().max(400).optional().nullable() }).parse(body);
-    return this.db.withContext(ctx, async (c) => {
-      await requireMaster(c);
-      const r = await c.query(`UPDATE cost_centre SET name = $2, description = $3 WHERE code = $1`, [code, b.name, b.description?.trim() || null]);
-      if (!r.rowCount) throw new NotFoundException({ code: 'ERP-ORG-031', message: `cost centre ${code} not found` });
-      return { code, saved: true };
-    });
+  changeCc(@Param('code') code: string) {
+    throw new UnprocessableEntityException({ code: 'ERP-ORG-043',
+      message: `The name and definition of ${code} come from its catalogue entry; change the entry in the cost centre catalogue` });
   }
 
   @Delete('cost-centres/:code')

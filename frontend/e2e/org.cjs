@@ -77,9 +77,15 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await panel.getByRole('button', { name: 'Save' }).click(); await saved('Plant 04XZ added. Profit centre 04XZKF.');
   log('plant row:', (await page.locator('tr', { hasText: '04XZ' }).first().innerText()).replace(/\s+/g, ' ').slice(0, 90));
   await tab('Cost centres');
-  await page.getByRole('button', { name: 'Add cost centre' }).click();
-  await field('Profit centre').selectOption('04XZKF'); await field('Department').selectOption('H'); await field('Number').fill('01'); await field('Name').fill('Depot logistics');
-  await panel.getByRole('button', { name: 'Save' }).click(); await saved('Cost centre 04XZKFH01 added.');
+  await page.getByRole('button', { name: 'Allocate cost centres' }).click();
+  await field('Profit centre').selectOption('04XZKF'); await field('Department').selectOption('H');
+  const entries = await panel.locator('fieldset.pick-list tbody tr td:nth-child(2)').allInnerTexts();
+  log('catalogue entries offered for H:', entries.join(' '));
+  if (entries.join(' ') !== 'H01 H02 H03') { console.error('ASSERT FAILED: H entries'); process.exit(1); }
+  await panel.getByRole('checkbox', { name: 'Allocate H01' }).click(); await panel.getByRole('checkbox', { name: 'Allocate H03' }).click();
+  await page.screenshot({ path: `${SHOTS}/org-4-allocate.png`, fullPage: true });
+  await panel.getByRole('button', { name: 'Allocate selected (2)' }).click(); await saved('2 cost centres allocated to 04XZKF: 04XZKFH01, 04XZKFH03.');
+  log('allocated:', (await page.locator('tr', { hasText: '04XZKFH03' }).first().innerText()).replace(/\s+/g, ' ').slice(0, 110));
   await tab('Profit centres');
   const pc = page.locator('tr', { hasText: '04XZKF' });
   await pc.getByRole('button', { name: 'Delete' }).click(); await pc.getByRole('button', { name: 'Yes, delete' }).click();

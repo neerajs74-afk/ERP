@@ -120,12 +120,15 @@ describe('Organisation masters: add, change, activate, delete', () => {
     expect(d.body.departments.find((x: any) => x.letter === 'K').legal_entities).toEqual(['XYZL']);
     await http().post('/api/v1/org/departments').set(as(U.fc)).send({ letter: 'P', name: 'Procurement', description: 'Buying of materials and services' }).expect(201);
     await http().put('/api/v1/org/departments-order').set(as(U.fc)).send({ letters: ['P', 'A', 'B'] }).expect(200);
+    for (const [num, name] of [['01', 'Procurement desk'], ['02', 'Second desk']]) {
+      await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'P', num, name, description: `${name} for buying` }).expect(201);
+    }
     d = await http().get('/api/v1/org/details').set(as(U.maker)).expect(200);
     expect(d.body.departments[0]).toMatchObject({ letter: 'P', name: 'Procurement', legal_entities: [] });
     const notGiven = await http().post('/api/v1/org/cost-centres').set(as(U.fc)).send({ profitCentre: '01UVTA', department: 'K', num: '05', name: 'Packing at Rajkot' }).expect(422);
     expect(notGiven.body.code).toBe('ERP-ORG-034');
     await http().put('/api/v1/org/legal-entities/UVWL/departments').set(as(U.fc)).send({ letters: ['A', 'B', 'D', 'E', 'H', 'O', 'P'] }).expect(200);
-    await http().post('/api/v1/org/cost-centres').set(as(U.fc)).send({ profitCentre: '01UVTA', department: 'P', num: '01', name: 'Procurement desk' }).expect(201);
+    await http().post('/api/v1/org/cost-centres').set(as(U.fc)).send({ profitCentre: '01UVTA', entries: ['P01'] }).expect(201);
     const busy = await http().put('/api/v1/org/legal-entities/UVWL/departments').set(as(U.fc)).send({ letters: ['A', 'B', 'D', 'E', 'H', 'O'] }).expect(422);
     expect(busy.body.code).toBe('ERP-ORG-036');
     await http().post('/api/v1/org/departments/P/active').set(as(U.fc)).send({ active: false }).expect(201);
@@ -134,7 +137,9 @@ describe('Organisation masters: add, change, activate, delete', () => {
     const used = await http().delete('/api/v1/org/departments/P').set(as(U.fc)).expect(422);
     expect(used.body.code).toMatch(/ERP-ORG-03[06]/);
     await http().delete('/api/v1/org/cost-centres/01UVTAP01').set(as(U.fc)).expect(200);
-    await http().delete('/api/v1/org/departments/P').set(as(U.fc)).expect(200);
+    // still used by its catalogue entries P01 and P02, so it stays (deactivated)
+    const stillUsed = await http().delete('/api/v1/org/departments/P').set(as(U.fc)).expect(422);
+    expect(stillUsed.body.code).toMatch(/ERP-ORG-03[06]/);
     const defaults = await http().get('/api/v1/org/default-departments/PKG?le=UVWL').set(as(U.maker)).expect(200);
     expect(defaults.body).not.toContain('K');
   });

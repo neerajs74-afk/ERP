@@ -81,15 +81,15 @@ SELECT pg_temp.expect_error('CC code must be PC + letter + two digits',
   format($q$INSERT INTO erp.cost_centre (tenant_id, le_id, pc_id, code, name) VALUES (erp.current_tenant(), %L, 'e9000000-0000-0000-0000-000000000001', 'ADMIN', 'x')$q$, :LE), 'ERP-ORG-011');
 SELECT pg_temp.expect_error('CC department must be in the catalogue',
   format($q$INSERT INTO erp.cost_centre (tenant_id, le_id, pc_id, code, name) VALUES (erp.current_tenant(), %L, 'e9000000-0000-0000-0000-000000000001', '01XYPEZ01', 'x')$q$, :LE), 'ERP-ORG-012');
-INSERT INTO cost_centre (tenant_id, le_id, pc_id, code, name) VALUES (current_tenant(), :LE, 'e9000000-0000-0000-0000-000000000001', '01XYPEA01', 'General admin');
-SELECT pg_temp.check('CC department and number derived from code',
-  (SELECT dept_letter || template_num FROM cost_centre WHERE code = '01XYPEA01') = 'A01', 'A01');
-
 INSERT INTO cc_template (tenant_id, letter, num, name, unit_segments) VALUES
  (current_tenant(), 'A', '01', 'General admin', NULL),
  (current_tenant(), 'A', '02', 'Security', NULL),
  (current_tenant(), 'D', '01', 'Accounts', NULL),
  (current_tenant(), 'K', '01', 'Packing line', ARRAY['K']);
+INSERT INTO cost_centre (tenant_id, le_id, pc_id, code, name) VALUES (current_tenant(), :LE, 'e9000000-0000-0000-0000-000000000001', '01XYPEA01', 'General admin');
+SELECT pg_temp.check('CC department and number derived from code',
+  (SELECT dept_letter || template_num FROM cost_centre WHERE code = '01XYPEA01') = 'A01', 'A01');
+
 SELECT pg_temp.check('No departments at the plant: nothing suggested',
   (SELECT count(*) FROM cc_suggestions('e9000000-0000-0000-0000-000000000001')) = 0, 'plant departments empty');
 INSERT INTO plant_department (tenant_id, plant_id, letter)
