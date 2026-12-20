@@ -12,7 +12,12 @@ $ApiPort   = 3000
 
 function Write-Step($msg) { Write-Host ''; Write-Host "==> $msg" -ForegroundColor Cyan }
 function Write-Ok($msg)   { Write-Host "    $msg" -ForegroundColor Green }
-function Fail($msg)       { Write-Host ''; Write-Host "XX  $msg" -ForegroundColor Red; exit 1 }
+function Fail($msg) {
+  Write-Host ''; Write-Host "XX  $msg" -ForegroundColor Red
+  Write-Host "    A record of this run is in $LocalRoot\setup.log" -ForegroundColor DarkGray
+  try { Stop-Transcript | Out-Null } catch {}
+  exit 1
+}
 
 function Update-PathFromRegistry {
   $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')

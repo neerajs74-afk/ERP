@@ -15,6 +15,7 @@ if ($RepoRoot -match 'OneDrive') {
   Write-Host "    a folder such as C:\dev\ERP is better." -ForegroundColor Yellow
 }
 New-Item -ItemType Directory -Force -Path $LocalRoot -ErrorAction Stop | Out-Null
+Start-Transcript -Path (Join-Path $LocalRoot 'setup.log') -Force | Out-Null   # full record of this run, for troubleshooting
 
 # ---------------------------------------------------------------- 1. Node.js 20+
 Write-Step 'Checking Node.js'
@@ -33,6 +34,13 @@ Write-Ok "Node.js $(& node -v)"
 # ---------------------------------------------------------------- 2. PostgreSQL binaries
 Write-Step 'Checking PostgreSQL'
 $bin = Find-PgBin
+if (-not $bin -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+  # preferred: the official PostgreSQL 16 package; only its programs are used, with a separate private database
+  Write-Host '    Installing PostgreSQL 16 with winget (Windows may ask for permission)...'
+  winget install -e --id PostgreSQL.PostgreSQL.16 --accept-source-agreements --accept-package-agreements
+  $bin = Find-PgBin
+  if (-not $bin) { Write-Host '    winget did not provide PostgreSQL; trying a direct download' -ForegroundColor DarkYellow }
+}
 if (-not $bin) {
   $zip = Join-Path $LocalRoot 'pgsql.zip'
   $urls = @(
@@ -108,5 +116,6 @@ foreach ($part in @('api', 'frontend')) {
 }
 
 Write-Host ''
+Stop-Transcript | Out-Null
 Write-Host 'Setup complete.' -ForegroundColor Green
 Write-Host 'Start the ERP with:  scripts\windows\start-local.cmd' -ForegroundColor Green

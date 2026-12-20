@@ -4,7 +4,7 @@
 #>
 . (Join-Path $PSScriptRoot 'common.ps1')
 $bin = Find-PgBin
-if (-not $bin -or -not (Test-Path (Join-Path $PgData 'PG_VERSION'))) { Fail 'Run scripts\windows\setup-local.cmd first.' }
+if (-not $bin -or -not (Test-Path (Join-Path $PgData 'PG_VERSION'))) { Fail 'The one-time setup has not finished. Run scripts\windows\setup-local.cmd; if it stops with a red message, send that window (or setup.log) to Claude.' }
 
 Write-Step 'Starting the database'
 Start-Pg $bin
