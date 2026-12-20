@@ -27,7 +27,7 @@ const H = { 'x-erp-request': '1' };
 
 beforeAll(async () => {
   psql(`-c "DROP DATABASE IF EXISTS ${DB} WITH (FORCE)" -c "CREATE DATABASE ${DB}"`);
-  for (const f of ['migrations/0001_ledger_core.sql', 'migrations/0002_auth.sql', 'migrations/0003_permissions_numbering_evidence.sql', 'migrations/0004_gst_series_ob_acceptance.sql', 'migrations/0005_org_coding_segments_cc_templates.sql', 'migrations/0006_structured_periods_material_group.sql', 'migrations/0007_material_master.sql', 'seed/0001_synthetic_abg.sql']) {
+  for (const f of ['migrations/0001_ledger_core.sql', 'migrations/0002_auth.sql', 'migrations/0003_permissions_numbering_evidence.sql', 'migrations/0004_gst_series_ob_acceptance.sql', 'migrations/0005_org_coding_segments_cc_templates.sql', 'migrations/0006_structured_periods_material_group.sql', 'migrations/0007_material_master.sql', 'migrations/0008_org_master_details.sql', 'seed/0001_synthetic_abg.sql']) {
     psql(`-d ${DB} -f ${root}/db/${f}`);
   }
   for (const [who, id] of Object.entries(U)) {
@@ -88,8 +88,8 @@ describe('Production sign-in', () => {
 
     // state-changing calls need the request header
     const body = { leCode: 'XYZL', docDate: '2026-12-05', postingDate: '2026-12-05',
-      lines: [{ accountCode: '500100', dc: 'D', amount: 1000, businessPlaceCode: 'XYZ-UP', profitCentreCode: '01XZAC', costCentreCode: '01XZACA01' },
-              { accountCode: '100100', dc: 'C', amount: 1000, businessPlaceCode: 'XYZ-UP', profitCentreCode: '01XZAC' }] };
+      lines: [{ accountCode: '500100', dc: 'D', amount: 1000, businessPlaceCode: 'XYZ-UP', profitCentreCode: '03XZAC', costCentreCode: '03XZACA01' },
+              { accountCode: '100100', dc: 'C', amount: 1000, businessPlaceCode: 'XYZ-UP', profitCentreCode: '03XZAC' }] };
     const noHdr = await agent.post('/api/v1/journals').send(body).expect(403);
     expect(noHdr.body.code).toBe('ERP-AUTH-030');
     const j = await agent.post('/api/v1/journals').set(H).send(body).expect(201);

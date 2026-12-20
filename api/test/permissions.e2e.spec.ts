@@ -17,12 +17,12 @@ const U = {
 };
 const as = (u: string) => ({ 'x-tenant-id': T, 'x-user-id': u });
 const line = (accountCode: string, dc: 'D' | 'C', amount: number, extra: Record<string, unknown> = {}) =>
-  ({ accountCode, dc, amount, businessPlaceCode: 'XYZ-UP', profitCentreCode: '01XZAC', ...extra });
+  ({ accountCode, dc, amount, businessPlaceCode: 'XYZ-UP', profitCentreCode: '03XZAC', ...extra });
 
 let app: INestApplication;
 beforeAll(async () => {
   psql(`-c "DROP DATABASE IF EXISTS ${DB} WITH (FORCE)" -c "CREATE DATABASE ${DB}"`);
-  for (const f of ['migrations/0001_ledger_core.sql', 'migrations/0002_auth.sql', 'migrations/0003_permissions_numbering_evidence.sql', 'migrations/0004_gst_series_ob_acceptance.sql', 'migrations/0005_org_coding_segments_cc_templates.sql', 'migrations/0006_structured_periods_material_group.sql', 'migrations/0007_material_master.sql', 'seed/0001_synthetic_abg.sql']) {
+  for (const f of ['migrations/0001_ledger_core.sql', 'migrations/0002_auth.sql', 'migrations/0003_permissions_numbering_evidence.sql', 'migrations/0004_gst_series_ob_acceptance.sql', 'migrations/0005_org_coding_segments_cc_templates.sql', 'migrations/0006_structured_periods_material_group.sql', 'migrations/0007_material_master.sql', 'migrations/0008_org_master_details.sql', 'seed/0001_synthetic_abg.sql']) {
     psql(`-d ${DB} -f ${root}/db/${f}`);
   }
   Object.assign(process.env, { DATABASE_URL: `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`, AUTH_MODE: 'dev', MAIL_PROVIDER: 'none' });
@@ -64,7 +64,7 @@ describe('Roles, approval modes and segregation of duties', () => {
     expect(m.body.approval_mode).toBe('direct');
     const d = await http().post('/api/v1/journals').set(as(U.maker)).send({
       leCode: 'XYZL', docDate: '2026-12-03', postingDate: '2026-12-03',
-      lines: [line('500300', 'D', 250, { costCentreCode: '01XZACA01' }), line('100100', 'C', 250)] }).expect(201);
+      lines: [line('500300', 'D', 250, { costCentreCode: '03XZACA01' }), line('100100', 'C', 250)] }).expect(201);
     const p = await http().post(`/api/v1/journals/${d.body.doc_id}/submit`).set(as(U.maker)).expect(201);
     expect(p.body.status).toBe('posted');
     expect(p.body.approved_by).toBeNull();
@@ -76,9 +76,9 @@ describe('Roles, approval modes and segregation of duties', () => {
   it('edits and discards own drafts only', async () => {
     const d = await http().post('/api/v1/journals').set(as(U.maker)).send({
       leCode: 'XYZL', docDate: '2026-12-04', postingDate: '2026-12-04',
-      lines: [line('500300', 'D', 10, { costCentreCode: '01XZACA01' }), line('100100', 'C', 10)] }).expect(201);
+      lines: [line('500300', 'D', 10, { costCentreCode: '03XZACA01' }), line('100100', 'C', 10)] }).expect(201);
     const body = { leCode: 'XYZL', docDate: '2026-12-04', postingDate: '2026-12-04', headerText: 'Bank charges, corrected',
-      lines: [line('500300', 'D', 12.5, { costCentreCode: '01XZACA01' }), line('100100', 'C', 12.5)] };
+      lines: [line('500300', 'D', 12.5, { costCentreCode: '03XZACA01' }), line('100100', 'C', 12.5)] };
     const other = await http().put(`/api/v1/journals/${d.body.doc_id}`).set(as(U.checker)).send(body).expect(422);
     expect(other.body.code).toBe('ERP-WF-012');
     const e = await http().put(`/api/v1/journals/${d.body.doc_id}`).set(as(U.maker)).send(body).expect(200);

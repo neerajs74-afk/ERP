@@ -23,7 +23,7 @@ const U = {
 let app: INestApplication;
 const as = (user: string, tenant = T) => ({ 'x-tenant-id': tenant, 'x-user-id': user });
 const line = (accountCode: string, dc: 'D' | 'C', amount: number, extra: Record<string, unknown> = {}) => ({
-  accountCode, dc, amount, businessPlaceCode: 'XYZ-UP', profitCentreCode: '01XZAC', ...extra,
+  accountCode, dc, amount, businessPlaceCode: 'XYZ-UP', profitCentreCode: '03XZAC', ...extra,
 });
 
 beforeAll(async () => {
@@ -35,6 +35,7 @@ beforeAll(async () => {
   psql(`-d ${DB} -f ${root}/db/migrations/0005_org_coding_segments_cc_templates.sql`);
   psql(`-d ${DB} -f ${root}/db/migrations/0006_structured_periods_material_group.sql`);
   psql(`-d ${DB} -f ${root}/db/migrations/0007_material_master.sql`);
+  psql(`-d ${DB} -f ${root}/db/migrations/0008_org_master_details.sql`);
   psql(`-d ${DB} -f ${root}/db/seed/0001_synthetic_abg.sql`);
   process.env.DATABASE_URL = `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`;
   process.env.AUTH_MODE = 'dev';
@@ -85,7 +86,7 @@ describe('Ledger Core API', () => {
   it('runs maker-checker on a manual journal', async () => {
     const d = await http().post('/api/v1/journals').set(as(U.maker)).send({
       leCode: 'XYZL', docDate: '2026-12-05', postingDate: '2026-12-05', reference: 'RENT-DEC',
-      lines: [line('500100', 'D', 45000, { costCentreCode: '01XZACA01' }), line('100100', 'C', 45000)],
+      lines: [line('500100', 'D', 45000, { costCentreCode: '03XZACA01' }), line('100100', 'C', 45000)],
     }).expect(201);
     jv1 = d.body.doc_id;
     await http().post(`/api/v1/journals/${jv1}/submit`).set(as(U.maker)).expect(201);
@@ -109,7 +110,7 @@ describe('Ledger Core API', () => {
 
     const unbalanced = await http().post('/api/v1/journals').set(as(U.maker)).send({
       leCode: 'XYZL', docDate: '2026-12-06', postingDate: '2026-12-06',
-      lines: [line('500300', 'D', 100, { costCentreCode: '01XZACA01' }), line('100100', 'C', 90)],
+      lines: [line('500300', 'D', 100, { costCentreCode: '03XZACA01' }), line('100100', 'C', 90)],
     }).expect(201);
     const r = await http().post(`/api/v1/journals/${unbalanced.body.doc_id}/submit`).set(as(U.maker)).expect(422);
     expect(r.body.code).toBe('ERP-FI-001');
@@ -127,7 +128,7 @@ describe('Ledger Core API', () => {
     const d = await http().post('/api/v1/journals').set(as(U.maker)).send({
       leCode: 'XYZL', docDate: '2026-12-08', postingDate: '2026-12-08',
       lines: [
-        line('500200', 'D', 600000, { costCentreCode: '01XZACA01' }),
+        line('500200', 'D', 600000, { costCentreCode: '03XZACA01' }),
         line('200100', 'C', 600000, { bpCode: 'V0001', bpRole: 'vendor', dueDate: '2027-01-22' }),
       ],
     }).expect(201);

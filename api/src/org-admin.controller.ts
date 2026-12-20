@@ -1,0 +1,454 @@
+import { Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Post, Put, UnprocessableEntityException, UseGuards } from '@nestjs/common';
+import { PoolClient } from 'pg';
+import { z } from 'zod';
+import { AuthGuard, Ctx } from './context';
+import { Db, RequestContext } from './db';
+
+/* Maintenance of the organisation masters: group, legal entities, GSTINs (business places), plants,
+   segments, product groups, profit centres and cost centres. Add, change, activate / deactivate, delete.
+   The database enforces the rules (codes, one profit centre per plant, states, formats); this layer maps
+   requests to rows and turns "in use" into a clear message. */
+
+const opt = (s: z.ZodString) => s.optional().nullable().transform((v) => (v === '' || v == null ? null : v));
+const AddressIn = z.object({
+  line1: z.string().min(3).max(120),
+  line2: opt(z.string().max(120)),
+  ward: opt(z.string().max(60)),
+  taluka: opt(z.string().max(60)),
+  district: opt(z.string().max(60)),
+  city: opt(z.string().max(60)),
+  stateCode: opt(z.string().regex(/^[0-9]{2}$/)),
+  region: opt(z.string().max(60)),
+  country: z.string().regex(/^[A-Z]{2}$/).default('IN'),
+  pin: z.string().min(3).max(10),
+});
+type Address = z.infer<typeof AddressIn>;
+const Contact = {
+  contactName: opt(z.string().max(80)),
+  contactEmail: opt(z.string().email()),
+  contactPhone: opt(z.string().regex(/^\+?[0-9 ()-]{7,20}$/, 'phone number')),
+};
+const GroupIn = z.object({
+  name: z.string().min(2).max(120), description: opt(z.string().max(300)), website: opt(z.string().max(120)),
+  address: AddressIn.nullable().optional(), ...Contact,
+});
+const LeIn = z.object({
+  code: z.string().regex(/^[A-Z0-9]{2,8}$/, '2-8 capital letters or digits'),
+  shortCode: z.string().regex(/^[A-Z0-9]{2}$/, '2 capital letters or digits'),
+  name: z.string().min(2).max(120),
+  pan: z.string().regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/, 'PAN format AAAAA9999A'),
+  entityType: z.enum(['company', 'llp', 'partnership', 'proprietorship', 'trust', 'society', 'other']).default('company'),
+  registrationNo: opt(z.string().max(40)),
+  tan: opt(z.string().regex(/^[A-Z]{4}[0-9]{5}[A-Z]$/, 'TAN format AAAA99999A')),
+  incorporationDate: opt(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)),
+  regAddress: AddressIn.nullable().optional(),
+  corpAddress: AddressIn.nullable().optional(),           // null = same as registered
+  contactDesignation: opt(z.string().max(60)),
+  website: opt(z.string().max(120)),
+  jvThresholdInr: z.number().nonnegative().optional(),
+  cutoverDate: opt(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)),
+  independentRollout: z.boolean().optional(),
+  ...Contact,
+});
+const BplaceIn = z.object({
+  code: z.string().regex(/^[A-Z0-9-]{2,12}$/), le: z.string(), gstin: z.string().regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, 'GSTIN format'),
+  name: z.string().min(2).max(80), sapCode: opt(z.string().regex(/^[A-Z0-9]{4}$/)), tdsSection: opt(z.string().regex(/^[A-Z0-9]{1,4}$/)),
+  address: AddressIn.nullable().optional(),
+});
+const PlantIn = z.object({
+  code: z.string().regex(/^[0-9]{2}[A-Z0-9]{2}$/, 'two digits + LE short code'), le: z.string(), businessPlace: z.string(),
+  name: z.string().min(2).max(80), function: z.enum(['ROF', 'COF', 'PPL', 'PKG', 'CNF', 'TRD', 'ISD', 'HOF']).nullable().optional(),
+  address: AddressIn.nullable().optional(), contactName: Contact.contactName, contactPhone: Contact.contactPhone,
+});
+const SegmentIn = z.object({
+  code: z.string().regex(/^[A-Z]$/, 'one capital letter'), name: z.string().min(2).max(60), description: opt(z.string().max(300)),
+});
+const PcIn = z.object({
+  plant: z.string(), segment: z.string().regex(/^[A-Z]$/), productGroup: z.string().regex(/^[A-Z]$/),
+  name: z.string().min(2).max(80), description: opt(z.string().max(300)),
+});
+const CcIn = z.object({
+  profitCentre: z.string(), department: z.string().regex(/^[A-Z]$/), num: z.string().regex(/^[0-9]{2}$/), name: z.string().min(2).max(80),
+});
+const ActiveIn = z.object({ active: z.boolean() });
+
+async function requireMaster(c: PoolClient) {
+  if (!(await c.query(`SELECT user_can_any_le(current_app_user(), 'master.manage') AS ok`)).rows[0].ok) {
+    throw new ForbiddenException({ code: 'ERP-AUTH-021', message: 'master.manage needed' });
+  }
+}
+
+/** Insert or update an address; returns its id (null clears). */
+async function saveAddress(c: PoolClient, id: string | null, a: Address | null | undefined): Promise<string | null | undefined> {
+  if (a === undefined) return undefined;                  // not sent: keep as is
+  if (a === null) return null;
+  const v = [a.line1, a.line2, a.ward, a.taluka, a.district, a.city, a.country === 'IN' ? a.stateCode : null,
+             a.country === 'IN' ? null : a.region, a.country, a.pin.toUpperCase()];
+  if (id) {
+    await c.query(`UPDATE address SET line1=$2, line2=$3, ward=$4, taluka=$5, district=$6, city=$7, state_code=$8, region=$9, country=$10, pin=$11
+                    WHERE address_id = $1`, [id, ...v]);
+    return id;
+  }
+  return (await c.query(
+    `INSERT INTO address (tenant_id, line1, line2, ward, taluka, district, city, state_code, region, country, pin)
+     VALUES (current_tenant(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING address_id`, v)).rows[0].address_id;
+}
+
+/** Delete, turning a foreign-key refusal into "in use; deactivate instead". */
+async function safeDelete(c: PoolClient, what: string, sql: string, args: unknown[]) {
+  await c.query('SAVEPOINT del');
+  try {
+    const r = await c.query(sql, args);
+    if (!r.rowCount) throw new NotFoundException({ code: 'ERP-ORG-031', message: `${what} not found` });
+    await c.query('RELEASE SAVEPOINT del');
+  } catch (e: any) {
+    await c.query('ROLLBACK TO SAVEPOINT del');
+    if (e.code === '23503') {
+      const by = String(e.detail ?? '').match(/table "(\w+)"/)?.[1]?.replaceAll('_', ' ') ?? 'other records';
+      throw new UnprocessableEntityException({ code: 'ERP-ORG-030', message: `${what} is in use (${by}); deactivate it instead` });
+    }
+    throw e;
+  }
+}
+
+const addrSql = (alias: string) => `CASE WHEN ${alias}.address_id IS NULL THEN NULL ELSE jsonb_build_object(
+  'line1', ${alias}.line1, 'line2', ${alias}.line2, 'ward', ${alias}.ward, 'taluka', ${alias}.taluka, 'district', ${alias}.district,
+  'city', ${alias}.city, 'stateCode', ${alias}.state_code, 'region', ${alias}.region, 'country', ${alias}.country, 'pin', ${alias}.pin) END`;
+
+@Controller('org')
+@UseGuards(AuthGuard)
+export class OrgAdminController {
+  constructor(private readonly db: Db) {}
+
+  @Get('states')
+  states(@Ctx() ctx: RequestContext) {
+    return this.db.withContext(ctx, async (c) => (await c.query(`SELECT code, name, abbr FROM state ORDER BY name`)).rows);
+  }
+
+  /** Full details of every organisation object, for the maintenance screen. */
+  @Get('details')
+  details(@Ctx() ctx: RequestContext) {
+    return this.db.withContext(ctx, async (c) => {
+      const q = async (sql: string) => (await c.query(sql)).rows;
+      const [group] = await q(`SELECT t.code, t.name, t.group_currency, t.description, t.website, t.contact_name, t.contact_email, t.contact_phone,
+                                      ${addrSql('a')} AS address
+                                 FROM tenant t LEFT JOIN address a ON a.address_id = t.address_id WHERE t.tenant_id = current_tenant()`);
+      return {
+        group,
+        legalEntities: await q(`SELECT e.code, e.short_code, e.name, e.pan, e.entity_type::text AS entity_type, e.registration_no, e.tan,
+                                       e.incorporation_date, e.contact_name, e.contact_designation, e.contact_email, e.contact_phone, e.website,
+                                       e.jv_threshold_inr, e.cutover_date, e.independent_rollout, e.active,
+                                       ${addrSql('r')} AS reg_address, ${addrSql('k')} AS corp_address,
+                                       (SELECT count(*)::int FROM journal_header j WHERE j.le_id = e.le_id) AS journals
+                                  FROM legal_entity e LEFT JOIN address r ON r.address_id = e.reg_address_id
+                                  LEFT JOIN address k ON k.address_id = e.corp_address_id ORDER BY e.code`),
+        businessPlaces: await q(`SELECT b.code, e.code AS le, b.gstin, b.state_code, b.name, b.sap_code, b.tds_section, b.active, ${addrSql('a')} AS address
+                                   FROM business_place b JOIN legal_entity e ON e.le_id = b.le_id LEFT JOIN address a ON a.address_id = b.address_id
+                                  ORDER BY e.code, b.code`),
+        plants: await q(`SELECT p.code, p.name, e.code AS le, b.code AS business_place, p.function::text AS function, p.contact_name, p.contact_phone,
+                                p.active, ${addrSql('a')} AS address, pc.code AS profit_centre
+                           FROM plant p JOIN legal_entity e ON e.le_id = p.le_id JOIN business_place b ON b.bplace_id = p.bplace_id
+                           LEFT JOIN address a ON a.address_id = p.address_id LEFT JOIN profit_centre pc ON pc.plant_id = p.plant_id
+                          ORDER BY p.code`),
+        segments: await q(`SELECT s.code, s.name, s.kind::text AS kind, s.description, s.active,
+                                  (SELECT count(*)::int FROM profit_centre p WHERE p.segment_id = s.segment_id OR p.product_segment_id = s.segment_id) AS profit_centres
+                             FROM segment s ORDER BY s.kind, s.code`),
+        profitCentres: await q(`SELECT pc.code, pc.name, pc.description, NOT pc.blocked AS active, u.code AS segment, g.code AS product_group,
+                                       pl.code AS plant, e.code AS le,
+                                       (SELECT count(*)::int FROM cost_centre cc WHERE cc.pc_id = pc.pc_id) AS cost_centres,
+                                       EXISTS (SELECT 1 FROM journal_line l WHERE l.pc_id = pc.pc_id) AS has_postings
+                                  FROM profit_centre pc JOIN segment u ON u.segment_id = pc.segment_id JOIN segment g ON g.segment_id = pc.product_segment_id
+                                  JOIN plant pl ON pl.plant_id = pc.plant_id JOIN legal_entity e ON e.le_id = pl.le_id ORDER BY pc.code`),
+        costCentres: await q(`SELECT cc.code, cc.name, NOT cc.blocked AS active, cc.dept_letter, d.name AS department, pc.code AS profit_centre,
+                                     EXISTS (SELECT 1 FROM journal_line l WHERE l.cc_id = cc.cc_id) AS has_postings
+                                FROM cost_centre cc JOIN profit_centre pc ON pc.pc_id = cc.pc_id
+                                LEFT JOIN cc_department d ON d.tenant_id = cc.tenant_id AND d.letter = cc.dept_letter ORDER BY cc.code`),
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------- group
+  @Put('group')
+  saveGroup(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const g = GroupIn.parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const cur = (await c.query(`SELECT address_id FROM tenant WHERE tenant_id = current_tenant()`)).rows[0];
+      const addr = await saveAddress(c, cur.address_id, g.address);
+      await c.query(`UPDATE tenant SET name = $1, description = $2, website = $3, contact_name = $4, contact_email = $5, contact_phone = $6,
+                            address_id = CASE WHEN $7::boolean THEN $8::uuid ELSE address_id END
+                      WHERE tenant_id = current_tenant()`,
+        [g.name, g.description, g.website, g.contactName, g.contactEmail, g.contactPhone, addr !== undefined, addr ?? null]);
+      return { saved: true };
+    });
+  }
+
+  // ---------------------------------------------------------------- legal entities
+  @Post('legal-entities')
+  addLe(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const e = LeIn.parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const reg = await saveAddress(c, null, e.regAddress);
+      const corp = await saveAddress(c, null, e.corpAddress);
+      const le = (await c.query(
+        `INSERT INTO legal_entity (tenant_id, code, short_code, name, pan, entity_type, registration_no, tan, incorporation_date,
+                                   reg_address_id, corp_address_id, contact_name, contact_designation, contact_email, contact_phone, website,
+                                   jv_threshold_inr, cutover_date, independent_rollout)
+         VALUES (current_tenant(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, coalesce($16, 0), $17, coalesce($18, false))
+         RETURNING le_id, code`,
+        [e.code, e.shortCode, e.name, e.pan, e.entityType, e.registrationNo, e.tan, e.incorporationDate, reg ?? null, corp ?? null,
+         e.contactName, e.contactDesignation, e.contactEmail, e.contactPhone, e.website, e.jvThresholdInr ?? null, e.cutoverDate,
+         e.independentRollout ?? null])).rows[0];
+      // the current fiscal year's periods (closed until opened in OB52)
+      const now = new Date(); const fy = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+      await c.query(`SELECT create_fiscal_year(current_tenant(), $1, $2::smallint)`, [le.le_id, fy]);
+      return { code: le.code, fiscalYear: fy };
+    });
+  }
+
+  @Put('legal-entities/:code')
+  changeLe(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    const e = LeIn.omit({ code: true }).parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const cur = (await c.query(`SELECT le_id, reg_address_id, corp_address_id FROM legal_entity WHERE code = $1`, [code])).rows[0];
+      if (!cur) throw new NotFoundException({ code: 'ERP-ORG-031', message: `legal entity ${code} not found` });
+      const reg = await saveAddress(c, cur.reg_address_id, e.regAddress);
+      const corp = e.corpAddress === null ? null : await saveAddress(c, cur.corp_address_id, e.corpAddress);
+      await c.query(
+        `UPDATE legal_entity SET short_code = $2, name = $3, pan = $4, entity_type = $5, registration_no = $6, tan = $7, incorporation_date = $8,
+                reg_address_id = CASE WHEN $9::boolean THEN $10::uuid ELSE reg_address_id END,
+                corp_address_id = CASE WHEN $11::boolean THEN $12::uuid ELSE corp_address_id END,
+                contact_name = $13, contact_designation = $14, contact_email = $15, contact_phone = $16, website = $17,
+                jv_threshold_inr = coalesce($18, jv_threshold_inr), cutover_date = $19, independent_rollout = coalesce($20, independent_rollout)
+          WHERE le_id = $1`,
+        [cur.le_id, e.shortCode, e.name, e.pan, e.entityType, e.registrationNo, e.tan, e.incorporationDate,
+         reg !== undefined, reg ?? null, e.corpAddress !== undefined, corp ?? null,
+         e.contactName, e.contactDesignation, e.contactEmail, e.contactPhone, e.website, e.jvThresholdInr ?? null, e.cutoverDate,
+         e.independentRollout ?? null]);
+      if (e.corpAddress === null && cur.corp_address_id) await c.query(`DELETE FROM address WHERE address_id = $1`, [cur.corp_address_id]);
+      return { code, saved: true };
+    });
+  }
+
+  @Delete('legal-entities/:code')
+  deleteLe(@Ctx() ctx: RequestContext, @Param('code') code: string) {
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const le = (await c.query(`SELECT le_id FROM legal_entity WHERE code = $1`, [code])).rows[0];
+      if (!le) throw new NotFoundException({ code: 'ERP-ORG-031', message: `legal entity ${code} not found` });
+      await c.query(`SELECT delete_legal_entity($1)`, [le.le_id]);
+      return { code, deleted: true };
+    });
+  }
+
+  // ---------------------------------------------------------------- business places (GSTINs)
+  @Post('business-places')
+  addBplace(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const b = BplaceIn.parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const addr = await saveAddress(c, null, b.address);
+      return (await c.query(
+        `INSERT INTO business_place (tenant_id, le_id, code, gstin, name, sap_code, tds_section, address_id)
+         SELECT current_tenant(), le_id, $2, $3, $4, $5, $6, $7 FROM legal_entity WHERE code = $1 RETURNING code`,
+        [b.le, b.code, b.gstin, b.name, b.sapCode, b.tdsSection, addr ?? null])).rows[0]
+        ?? (() => { throw new NotFoundException({ code: 'ERP-ORG-031', message: `legal entity ${b.le} not found` }); })();
+    });
+  }
+
+  @Put('business-places/:code')
+  changeBplace(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    const b = BplaceIn.pick({ name: true, sapCode: true, tdsSection: true, address: true }).parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const cur = (await c.query(`SELECT bplace_id, address_id FROM business_place WHERE code = $1`, [code])).rows[0];
+      if (!cur) throw new NotFoundException({ code: 'ERP-ORG-031', message: `GSTIN ${code} not found` });
+      const addr = await saveAddress(c, cur.address_id, b.address);
+      await c.query(`UPDATE business_place SET name = $2, sap_code = $3, tds_section = $4,
+                            address_id = CASE WHEN $5::boolean THEN $6::uuid ELSE address_id END WHERE bplace_id = $1`,
+        [cur.bplace_id, b.name, b.sapCode, b.tdsSection, addr !== undefined, addr ?? null]);
+      return { code, saved: true };
+    });
+  }
+
+  @Delete('business-places/:code')
+  deleteBplace(@Ctx() ctx: RequestContext, @Param('code') code: string) {
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      await safeDelete(c, `GSTIN ${code}`, `DELETE FROM business_place WHERE code = $1`, [code]);
+      return { code, deleted: true };
+    });
+  }
+
+  // ---------------------------------------------------------------- plants
+  @Post('plants')
+  addPlant(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const p = PlantIn.parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const addr = await saveAddress(c, null, p.address);
+      return (await c.query(
+        `INSERT INTO plant (tenant_id, le_id, bplace_id, code, name, function, address_id, contact_name, contact_phone)
+         SELECT current_tenant(), e.le_id, b.bplace_id, $3, $4, $5, $6, $7, $8
+           FROM legal_entity e JOIN business_place b ON b.le_id = e.le_id WHERE e.code = $1 AND b.code = $2 RETURNING code`,
+        [p.le, p.businessPlace, p.code, p.name, p.function ?? null, addr ?? null, p.contactName, p.contactPhone])).rows[0]
+        ?? (() => { throw new NotFoundException({ code: 'ERP-ORG-031', message: `GSTIN ${p.businessPlace} of ${p.le} not found` }); })();
+    });
+  }
+
+  @Put('plants/:code')
+  changePlant(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    const p = PlantIn.pick({ name: true, function: true, address: true, contactName: true, contactPhone: true }).parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const cur = (await c.query(`SELECT plant_id, address_id FROM plant WHERE code = $1`, [code])).rows[0];
+      if (!cur) throw new NotFoundException({ code: 'ERP-ORG-031', message: `plant ${code} not found` });
+      const addr = await saveAddress(c, cur.address_id, p.address);
+      await c.query(`UPDATE plant SET name = $2, function = $3, contact_name = $4, contact_phone = $5,
+                            address_id = CASE WHEN $6::boolean THEN $7::uuid ELSE address_id END WHERE plant_id = $1`,
+        [cur.plant_id, p.name, p.function ?? null, p.contactName, p.contactPhone, addr !== undefined, addr ?? null]);
+      return { code, saved: true };
+    });
+  }
+
+  @Delete('plants/:code')
+  deletePlant(@Ctx() ctx: RequestContext, @Param('code') code: string) {
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      await safeDelete(c, `Plant ${code}`, `DELETE FROM plant WHERE code = $1`, [code]);
+      return { code, deleted: true };
+    });
+  }
+
+  // ---------------------------------------------------------------- segments ('unit') and product groups ('product')
+  @Post('segments/:kind')
+  addSegment(@Ctx() ctx: RequestContext, @Param('kind') kind: string, @Body() body: unknown) {
+    const k = z.enum(['unit', 'product']).parse(kind); const s = SegmentIn.parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      return (await c.query(`INSERT INTO segment (tenant_id, code, name, kind, description) VALUES (current_tenant(), $1, $2, $3, $4) RETURNING code, kind`,
+        [s.code, s.name, k, s.description])).rows[0];
+    });
+  }
+
+  @Put('segments/:kind/:code')
+  changeSegment(@Ctx() ctx: RequestContext, @Param('kind') kind: string, @Param('code') code: string, @Body() body: unknown) {
+    const k = z.enum(['unit', 'product']).parse(kind); const s = SegmentIn.omit({ code: true }).parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const r = await c.query(`UPDATE segment SET name = $3, description = $4 WHERE kind = $1 AND code = $2`, [k, code, s.name, s.description]);
+      if (!r.rowCount) throw new NotFoundException({ code: 'ERP-ORG-031', message: `${code} not found` });
+      return { code, saved: true };
+    });
+  }
+
+  @Delete('segments/:kind/:code')
+  deleteSegment(@Ctx() ctx: RequestContext, @Param('kind') kind: string, @Param('code') code: string) {
+    const k = z.enum(['unit', 'product']).parse(kind);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      await safeDelete(c, `${k === 'unit' ? 'Segment' : 'Product group'} ${code}`, `DELETE FROM segment WHERE kind = $1 AND code = $2`, [k, code]);
+      return { code, deleted: true };
+    });
+  }
+
+  // ---------------------------------------------------------------- profit centres (plant + segment + product group)
+  @Post('profit-centres')
+  addPc(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const p = PcIn.parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      return (await c.query(
+        `INSERT INTO profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name, description)
+         SELECT current_tenant(), u.segment_id, g.segment_id, pl.plant_id, pl.code || u.code || g.code, $4, $5
+           FROM plant pl, segment u, segment g
+          WHERE pl.code = $1 AND u.kind = 'unit' AND u.code = $2 AND g.kind = 'product' AND g.code = $3 RETURNING code`,
+        [p.plant, p.segment, p.productGroup, p.name, p.description])).rows[0]
+        ?? (() => { throw new NotFoundException({ code: 'ERP-ORG-031', message: 'plant, segment or product group not found' }); })();
+    });
+  }
+
+  @Put('profit-centres/:code')
+  changePc(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    const p = PcIn.omit({ plant: true }).parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const r = (await c.query(
+        `UPDATE profit_centre pc SET segment_id = u.segment_id, product_segment_id = g.segment_id,
+                code = pl.code || u.code || g.code, name = $4, description = $5
+           FROM plant pl, segment u, segment g
+          WHERE pc.code = $1 AND pl.plant_id = pc.plant_id AND u.kind = 'unit' AND u.code = $2 AND g.kind = 'product' AND g.code = $3
+         RETURNING pc.code`, [code, p.segment, p.productGroup, p.name, p.description])).rows[0];
+      if (!r) throw new NotFoundException({ code: 'ERP-ORG-031', message: 'profit centre, segment or product group not found' });
+      return { code: r.code, saved: true };
+    });
+  }
+
+  @Delete('profit-centres/:code')
+  deletePc(@Ctx() ctx: RequestContext, @Param('code') code: string) {
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      await safeDelete(c, `Profit centre ${code}`, `DELETE FROM profit_centre WHERE code = $1`, [code]);
+      return { code, deleted: true };
+    });
+  }
+
+  // ---------------------------------------------------------------- cost centres
+  @Post('cost-centres')
+  addCc(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const cc = CcIn.parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      return (await c.query(
+        `INSERT INTO cost_centre (tenant_id, le_id, pc_id, code, name)
+         SELECT current_tenant(), pl.le_id, pc.pc_id, pc.code || $2 || $3, $4
+           FROM profit_centre pc JOIN plant pl ON pl.plant_id = pc.plant_id WHERE pc.code = $1 RETURNING code`,
+        [cc.profitCentre, cc.department, cc.num, cc.name])).rows[0]
+        ?? (() => { throw new NotFoundException({ code: 'ERP-ORG-031', message: `profit centre ${cc.profitCentre} not found` }); })();
+    });
+  }
+
+  @Put('cost-centres/:code')
+  changeCc(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    const b = z.object({ name: z.string().min(2).max(80) }).parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const r = await c.query(`UPDATE cost_centre SET name = $2 WHERE code = $1`, [code, b.name]);
+      if (!r.rowCount) throw new NotFoundException({ code: 'ERP-ORG-031', message: `cost centre ${code} not found` });
+      return { code, saved: true };
+    });
+  }
+
+  @Delete('cost-centres/:code')
+  deleteCc(@Ctx() ctx: RequestContext, @Param('code') code: string) {
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      await safeDelete(c, `Cost centre ${code}`, `DELETE FROM cost_centre WHERE code = $1`, [code]);
+      return { code, deleted: true };
+    });
+  }
+
+  // ---------------------------------------------------------------- activate / deactivate (any object)
+  @Post(':object/:code/active')
+  setActive(@Ctx() ctx: RequestContext, @Param('object') object: string, @Param('code') code: string, @Body() body: unknown) {
+    const { active } = ActiveIn.parse(body);
+    const sql: Record<string, string> = {
+      'legal-entities': `UPDATE legal_entity SET active = $2 WHERE code = $1`,
+      'business-places': `UPDATE business_place SET active = $2 WHERE code = $1`,
+      plants: `UPDATE plant SET active = $2 WHERE code = $1`,
+      'profit-centres': `UPDATE profit_centre SET blocked = NOT $2 WHERE code = $1`,
+      'cost-centres': `UPDATE cost_centre SET blocked = NOT $2 WHERE code = $1`,
+      'segments-unit': `UPDATE segment SET active = $2 WHERE kind = 'unit' AND code = $1`,
+      'segments-product': `UPDATE segment SET active = $2 WHERE kind = 'product' AND code = $1`,
+    };
+    if (!sql[object]) throw new NotFoundException({ code: 'ERP-ORG-031', message: `unknown object ${object}` });
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const r = await c.query(sql[object], [code, active]);
+      if (!r.rowCount) throw new NotFoundException({ code: 'ERP-ORG-031', message: `${code} not found` });
+      return { code, active };
+    });
+  }
+}

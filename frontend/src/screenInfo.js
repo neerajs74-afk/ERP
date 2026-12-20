@@ -13,7 +13,7 @@ export function screenInfo(path, query) {
     '/users': 'Users and roles (SU01): assign roles per legal entity, send set-password links, and set each LE\'s approval mode. Conflicting role combinations are blocked.',
     '/migration': 'Opening balances (LTMC): download templates, upload the legacy trial balance and open items, compare, then accept the staged balances or delete them to reload.',
     '/series': 'GST document series (FBN1) per GSTIN and fiscal year: prefix and number format for invoices, credit notes and other GST documents. Formats freeze once used.',
-    '/org': 'Organisation structure (OX18): legal entities, GSTINs, plants, segments, profit centres and the cost centre catalogue, with the structured coding rules.',
+    '/org': 'Organisation structure (OX18): add, edit, activate or deactivate and delete the group, legal entities, GSTINs, plants, segments, product groups, profit centres and cost centres, with full registration and address details.',
     '/material-groups': 'Material group codes (OMSF): build codes from 2-character pairs (group, base material, pack size, pack type) and maintain the pair tables.',
     '/materials': 'Materials (MM01/MM03): create a material numbered from its type range, add alternative units and extend it to plants with price and planning data.',
     '/material-types': 'Material types (OMS2): each type\'s number range, price control (moving average or standard), valuation class and whether it can be bought, made or sold.',

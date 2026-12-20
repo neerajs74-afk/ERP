@@ -1,0 +1,427 @@
+import { Fragment, useEffect, useState } from 'react'
+import { api } from './api'
+import { ErrorBox } from './journals'
+
+/* Organisation masters (OX18): group, legal entities, GSTINs, plants, segments, product groups,
+   profit centres, cost centres and the cost centre catalogue. Add, edit, activate / deactivate, delete. */
+
+const PLANT_FUNCTIONS = { ROF: 'Refinery', COF: 'Crushing / oil factory', PPL: 'Processing plant', PKG: 'Packaging', CNF: 'Carrying & forwarding', TRD: 'Trading', ISD: 'Input service distributor', HOF: 'Head office' }
+const ENTITY_TYPES = { company: 'Company (CIN)', llp: 'LLP (LLPIN)', partnership: 'Partnership firm', proprietorship: 'Proprietorship', trust: 'Trust', society: 'Society', other: 'Other' }
+const EMPTY_ADDR = { line1: '', line2: '', ward: '', taluka: '', district: '', city: '', stateCode: '', region: '', country: 'IN', pin: '' }
+const TABS = [
+  ['group', 'Group'], ['le', 'Legal entities'], ['bp', 'GSTINs'], ['plant', 'Plants'], ['seg', 'Segments'],
+  ['pg', 'Product groups'], ['pc', 'Profit centres'], ['cc', 'Cost centres'], ['cat', 'Cost centre catalogue'],
+]
+const TAB_HELP = {
+  group: 'The group is the top of the structure: one implementation, one group currency. Its details print on group-level reports.',
+  le: 'Each legal entity is a company (or LLP, firm, trust) with its own PAN, books and registrations. Its 2-character short code starts every plant code.',
+  bp: 'One business place per GSTIN. Its address must be in the GSTIN\'s state. Several plants can work under one GSTIN.',
+  plant: 'A plant is a physical site under one GSTIN: factory, depot, trading desk or head office. Code = two digits + LE short code.',
+  seg: 'Segments state the types of business of this group (production, packaging, trading, admin ...). One capital letter each.',
+  pg: 'Product groups state the product lines of business (edible oil, agri commodity ...), as set by the implementation in-charge.',
+  pc: 'A profit centre is the segment and product group a plant has adopted. Each plant adopts exactly one; its code = plant + segment + product group.',
+  cc: 'Cost centres sit under a profit centre: code = profit centre + department letter + two digits.',
+  cat: 'Standard cost centres by department, copied to a profit centre with “Create from catalogue”.',
+}
+
+const fmtAddr = (a) => (!a ? '' : [a.line1, a.line2, a.ward, a.taluka && `Taluka ${a.taluka}`, a.district && `Dist. ${a.district}`, a.city, a.region, a.pin, a.country !== 'IN' ? a.country : null].filter(Boolean).join(', '))
+const blankToNull = (v) => (v === '' || v === undefined ? null : v)
+const addrBody = (a) => (!a || !a.line1 ? null : Object.fromEntries(Object.entries(a).map(([k, v]) => [k, k === 'country' ? (v || 'IN') : blankToNull(v)])))
+
+/* ---------------------------------------------------------------- small building blocks */
+function Field({ label, children, wide, hint }) {
+  return <label className={`field${wide ? ' wide' : ''}`}><span>{label}</span>{children}{hint && <small className="muted">{hint}</small>}</label>
+}
+
+function AddressFields({ value, onChange, states, title }) {
+  const v = value || EMPTY_ADDR
+  const set = (k) => (e) => onChange({ ...v, [k]: e.target.value })
+  const india = (v.country || 'IN') === 'IN'
+  return (
+    <fieldset className="addr">
+      <legend>{title}</legend>
+      <div className="form-grid">
+        <Field label="Address line 1" wide><input value={v.line1} onChange={set('line1')} /></Field>
+        <Field label="Address line 2" wide><input value={v.line2 || ''} onChange={set('line2')} /></Field>
+        <Field label="Ward"><input value={v.ward || ''} onChange={set('ward')} /></Field>
+        <Field label="Taluka / tehsil"><input value={v.taluka || ''} onChange={set('taluka')} /></Field>
+        <Field label="District"><input value={v.district || ''} onChange={set('district')} /></Field>
+        <Field label="City / town"><input value={v.city || ''} onChange={set('city')} /></Field>
+        <Field label="Country"><input className="mono" maxLength={2} value={v.country || 'IN'} onChange={(e) => onChange({ ...v, country: e.target.value.toUpperCase() })} /></Field>
+        {india
+          ? <Field label="State"><select value={v.stateCode || ''} onChange={set('stateCode')}><option value="">Choose…</option>{states.map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select></Field>
+          : <Field label="State / province"><input value={v.region || ''} onChange={set('region')} /></Field>}
+        <Field label={india ? 'PIN code' : 'Postal code'}><input className="mono" maxLength={10} value={v.pin || ''} onChange={set('pin')} /></Field>
+      </div>
+    </fieldset>
+  )
+}
+
+function RowActions({ canEdit, active, onEdit, onToggle, onDelete, deleteNote }) {
+  const [confirm, setConfirm] = useState(false)
+  if (!canEdit) return null
+  if (confirm) return (
+    <span className="row-actions">
+      <span className="small bad-text">Delete permanently?</span>
+      <button className="link small bad-text" onClick={() => { setConfirm(false); onDelete() }}>Yes, delete</button>
+      <button className="link small" onClick={() => setConfirm(false)}>Cancel</button>
+    </span>)
+  return (
+    <span className="row-actions">
+      {onEdit && <button className="link small" onClick={onEdit}>Edit</button>}
+      {onToggle && <button className="link small" onClick={onToggle}>{active ? 'Deactivate' : 'Activate'}</button>}
+      {onDelete && <button className="link small" title={deleteNote || 'Only possible while nothing uses it'} onClick={() => setConfirm(true)}>Delete</button>}
+    </span>)
+}
+
+const Status = ({ active }) => <span className={`status ${active ? 'on' : 'off'}`}>{active ? 'Active' : 'Inactive'}</span>
+
+function Panel({ title, onCancel, onSave, children, busy }) {
+  return (
+    <form className="card edit-panel" onSubmit={(e) => { e.preventDefault(); onSave() }}>
+      <div className="row-between"><h3>{title}</h3><button type="button" className="link" onClick={onCancel}>Close</button></div>
+      {children}
+      <div className="actions"><button className="btn primary" disabled={busy}>Save</button><button type="button" className="btn" onClick={onCancel}>Cancel</button></div>
+    </form>
+  )
+}
+
+/* ---------------------------------------------------------------- the screen */
+export function OrgMasters({ ctx }) {
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.hash.split('?')[1] || '').get('tab') || 'le')
+  const [d, setD] = useState(null)
+  const [states, setStates] = useState([])
+  const [cat, setCat] = useState(null)
+  const [error, setError] = useState(null)
+  const [note, setNote] = useState(null)
+  const [edit, setEdit] = useState(null)        // { kind, mode: 'add'|'edit', key, form }
+  const [open, setOpen] = useState(null)        // expanded LE
+  const [busy, setBusy] = useState(false)
+  const canEdit = ctx.can('master.manage')
+
+  const load = () => Promise.all([api('/org/details'), api('/org/cc-catalogue')]).then(([x, c]) => { setD(x); setCat(c) }).catch(setError)
+  useEffect(() => { load(); api('/org/states').then(setStates).catch(setError) }, [])
+  const run = async (fn, ok) => {
+    setBusy(true); setError(null); setNote(null)
+    try { await fn(); await load(); if (ok) setNote(ok); setEdit(null) } catch (e) { setError(e) } finally { setBusy(false) }
+  }
+  const toggle = (object, code, active) => run(() => api(`/org/${object}/${encodeURIComponent(code)}/active`, { method: 'POST', body: { active: !active } }), `${code} ${active ? 'deactivated' : 'activated'}.`)
+  const remove = (path, code) => run(() => api(path, { method: 'DELETE' }), `${code} deleted.`)
+  const F = edit?.form || {}
+  const setF = (patch) => setEdit({ ...edit, form: { ...edit.form, ...patch } })
+  const inp = (k, extra = {}) => ({ value: F[k] ?? '', onChange: (e) => setF({ [k]: extra.upper ? e.target.value.toUpperCase() : e.target.value }), ...(extra.props || {}) })
+
+  if (!d || !cat) return <div><ErrorBox error={error} /><p className="muted">Loading…</p></div>
+  const units = d.segments.filter((s) => s.kind === 'unit')
+  const products = d.segments.filter((s) => s.kind === 'product')
+
+  /* ------------------------------------------------ save handlers per object */
+  const save = () => {
+    const { kind, mode, key } = edit
+    if (kind === 'group') return run(() => api('/org/group', { method: 'PUT', body: { name: F.name, description: blankToNull(F.description), website: blankToNull(F.website), contactName: blankToNull(F.contactName), contactEmail: blankToNull(F.contactEmail), contactPhone: blankToNull(F.contactPhone), address: addrBody(F.address) } }), 'Group details saved.')
+    if (kind === 'le') {
+      const body = { shortCode: F.shortCode, name: F.name, pan: F.pan, entityType: F.entityType, registrationNo: blankToNull(F.registrationNo), tan: blankToNull(F.tan),
+        incorporationDate: blankToNull(F.incorporationDate), regAddress: addrBody(F.regAddress), corpAddress: F.corpSame ? null : addrBody(F.corpAddress),
+        contactName: blankToNull(F.contactName), contactDesignation: blankToNull(F.contactDesignation), contactEmail: blankToNull(F.contactEmail), contactPhone: blankToNull(F.contactPhone),
+        website: blankToNull(F.website), jvThresholdInr: F.jvThresholdInr === '' ? undefined : Number(F.jvThresholdInr), cutoverDate: blankToNull(F.cutoverDate) }
+      return mode === 'add'
+        ? run(() => api('/org/legal-entities', { method: 'POST', body: { code: F.code, ...body } }), `Legal entity ${F.code} created with this year's periods (closed until opened in OB52). Assign roles in SU01.`)
+        : run(() => api(`/org/legal-entities/${key}`, { method: 'PUT', body }), `${key} saved.`)
+    }
+    if (kind === 'bp') {
+      const body = { name: F.name, sapCode: blankToNull(F.sapCode), tdsSection: blankToNull(F.tdsSection), address: addrBody(F.address) }
+      return mode === 'add'
+        ? run(() => api('/org/business-places', { method: 'POST', body: { code: F.code, le: F.le, gstin: F.gstin, ...body } }), `GSTIN ${F.code} added.`)
+        : run(() => api(`/org/business-places/${key}`, { method: 'PUT', body }), `${key} saved.`)
+    }
+    if (kind === 'plant') {
+      const body = { name: F.name, function: blankToNull(F.function), address: addrBody(F.address), contactName: blankToNull(F.contactName), contactPhone: blankToNull(F.contactPhone) }
+      return mode === 'add'
+        ? run(() => api('/org/plants', { method: 'POST', body: { code: F.code, le: F.le, businessPlace: F.businessPlace, ...body } }), `Plant ${F.code} added. Next: give it its profit centre.`)
+        : run(() => api(`/org/plants/${key}`, { method: 'PUT', body }), `${key} saved.`)
+    }
+    if (kind === 'seg' || kind === 'pg') {
+      const k = kind === 'seg' ? 'unit' : 'product'
+      const body = { name: F.name, description: blankToNull(F.description) }
+      return mode === 'add'
+        ? run(() => api(`/org/segments/${k}`, { method: 'POST', body: { code: F.code, ...body } }), `${F.code} added.`)
+        : run(() => api(`/org/segments/${k}/${key}`, { method: 'PUT', body }), `${key} saved.`)
+    }
+    if (kind === 'pc') {
+      const body = { segment: F.segment, productGroup: F.productGroup, name: F.name, description: blankToNull(F.description) }
+      return mode === 'add'
+        ? run(() => api('/org/profit-centres', { method: 'POST', body: { plant: F.plant, ...body } }), `Profit centre ${F.plant}${F.segment}${F.productGroup} added.`)
+        : run(() => api(`/org/profit-centres/${key}`, { method: 'PUT', body }), 'Profit centre saved.')
+    }
+    if (kind === 'cc') {
+      return mode === 'add'
+        ? run(() => api('/org/cost-centres', { method: 'POST', body: { profitCentre: F.profitCentre, department: F.department, num: F.num, name: F.name } }), `Cost centre ${F.profitCentre}${F.department}${F.num} added.`)
+        : run(() => api(`/org/cost-centres/${key}`, { method: 'PUT', body: { name: F.name } }), `${key} saved.`)
+    }
+    if (kind === 'tpl') {
+      const unitSegments = (F.unitSegments || '').trim() ? F.unitSegments.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : null
+      return run(() => api('/org/cc-catalogue/templates', { method: 'POST', body: { letter: F.letter, num: F.num, name: F.name, unitSegments } }), `Template ${F.letter}${F.num} saved.`)
+    }
+  }
+  const generate = (pc) => run(async () => {
+    const r = await api(`/org/profit-centres/${encodeURIComponent(pc)}/cost-centres/generate`, { method: 'POST', body: {} })
+    setNote(r.created ? `${r.created} cost centres created for ${pc}.` : `${pc} already has every catalogue cost centre.`)
+  }, null)
+
+  /* ------------------------------------------------ edit panel contents */
+  const panel = edit && (() => {
+    const isAdd = edit.mode === 'add'
+    const titles = { group: 'Group details', le: isAdd ? 'New legal entity' : `Legal entity ${edit.key}`, bp: isAdd ? 'New GSTIN' : `GSTIN ${edit.key}`,
+      plant: isAdd ? 'New plant' : `Plant ${edit.key}`, seg: isAdd ? 'New segment' : `Segment ${edit.key}`, pg: isAdd ? 'New product group' : `Product group ${edit.key}`,
+      pc: isAdd ? 'New profit centre' : `Profit centre ${edit.key}`, cc: isAdd ? 'New cost centre' : `Cost centre ${edit.key}`, tpl: 'Catalogue template' }
+    const shortOf = (le) => d.legalEntities.find((e) => e.code === le)?.short_code || ''
+    return (
+      <Panel title={titles[edit.kind]} onCancel={() => setEdit(null)} onSave={save} busy={busy}>
+        {edit.kind === 'group' && (<>
+          <div className="form-grid">
+            <Field label="Group code"><input value={F.code} disabled /></Field>
+            <Field label="Group currency"><input value={F.currency} disabled /></Field>
+            <Field label="Group name" wide><input {...inp('name')} /></Field>
+            <Field label="Description" wide><textarea rows={2} {...inp('description')} /></Field>
+            <Field label="Contact person"><input {...inp('contactName')} /></Field>
+            <Field label="Contact e-mail"><input {...inp('contactEmail')} /></Field>
+            <Field label="Contact phone"><input {...inp('contactPhone')} /></Field>
+            <Field label="Website"><input {...inp('website')} /></Field>
+          </div>
+          <AddressFields title="Group office address" value={F.address} states={states} onChange={(a) => setF({ address: a })} />
+        </>)}
+        {edit.kind === 'le' && (<>
+          <div className="form-grid">
+            <Field label="Code" hint="2-8 letters or digits; fixed"><input className="mono" disabled={!isAdd} {...inp('code', { upper: true })} /></Field>
+            <Field label="Short code" hint="2 characters; starts every plant code"><input className="mono" maxLength={2} {...inp('shortCode', { upper: true })} /></Field>
+            <Field label="Legal name" wide><input {...inp('name')} /></Field>
+            <Field label="Constitution"><select {...inp('entityType')}>{Object.entries(ENTITY_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+            <Field label={F.entityType === 'company' ? 'CIN' : F.entityType === 'llp' ? 'LLPIN' : 'Registration no.'}><input className="mono" {...inp('registrationNo', { upper: true })} /></Field>
+            <Field label="PAN"><input className="mono" maxLength={10} {...inp('pan', { upper: true })} /></Field>
+            <Field label="TAN"><input className="mono" maxLength={10} {...inp('tan', { upper: true })} /></Field>
+            <Field label="Date of incorporation"><input type="date" {...inp('incorporationDate')} /></Field>
+            <Field label="Website"><input {...inp('website')} /></Field>
+            <Field label="Contact person"><input {...inp('contactName')} /></Field>
+            <Field label="Designation"><input {...inp('contactDesignation')} /></Field>
+            <Field label="Contact e-mail"><input {...inp('contactEmail')} /></Field>
+            <Field label="Contact phone"><input {...inp('contactPhone')} /></Field>
+            <Field label="Journal approval limit (INR)"><input type="number" min="0" {...inp('jvThresholdInr')} /></Field>
+            <Field label="Cut-over date"><input type="date" {...inp('cutoverDate')} /></Field>
+          </div>
+          <AddressFields title="Registered office" value={F.regAddress} states={states} onChange={(a) => setF({ regAddress: a })} />
+          <label className="field check"><input type="checkbox" checked={!!F.corpSame} onChange={(e) => setF({ corpSame: e.target.checked })} /><span>Corporate office same as registered office</span></label>
+          {!F.corpSame && <AddressFields title="Corporate office" value={F.corpAddress} states={states} onChange={(a) => setF({ corpAddress: a })} />}
+        </>)}
+        {edit.kind === 'bp' && (<>
+          <div className="form-grid">
+            <Field label="Legal entity"><select disabled={!isAdd} {...inp('le')}><option value="">Choose…</option>{d.legalEntities.map((e) => <option key={e.code} value={e.code}>{e.code} · {e.name}</option>)}</select></Field>
+            <Field label="Code"><input className="mono" disabled={!isAdd} {...inp('code', { upper: true })} /></Field>
+            <Field label="GSTIN" hint="state code + LE PAN + entity + Z + check"><input className="mono" maxLength={15} disabled={!isAdd} {...inp('gstin', { upper: true })} /></Field>
+            <Field label="Name"><input {...inp('name')} /></Field>
+            <Field label="SAP-style code"><input className="mono" maxLength={4} {...inp('sapCode', { upper: true })} /></Field>
+            <Field label="TDS section code"><input className="mono" maxLength={4} {...inp('tdsSection', { upper: true })} /></Field>
+          </div>
+          <AddressFields title="Registered address of this GSTIN" value={F.address} states={states} onChange={(a) => setF({ address: a })} />
+        </>)}
+        {edit.kind === 'plant' && (<>
+          <div className="form-grid">
+            <Field label="Legal entity"><select disabled={!isAdd} {...inp('le')}><option value="">Choose…</option>{d.legalEntities.map((e) => <option key={e.code} value={e.code}>{e.code} · {e.name}</option>)}</select></Field>
+            <Field label="GSTIN"><select disabled={!isAdd} {...inp('businessPlace')}><option value="">Choose…</option>{d.businessPlaces.filter((b) => b.le === F.le).map((b) => <option key={b.code} value={b.code}>{b.code} · {b.gstin}</option>)}</select></Field>
+            <Field label="Plant code" hint={`two digits + ${shortOf(F.le) || 'LE short code'}`}><input className="mono" maxLength={4} disabled={!isAdd} {...inp('code', { upper: true })} /></Field>
+            <Field label="Function"><select {...inp('function')}><option value="">-</option>{Object.entries(PLANT_FUNCTIONS).map(([k, v]) => <option key={k} value={k}>{k} · {v}</option>)}</select></Field>
+            <Field label="Name" wide><input {...inp('name')} /></Field>
+            <Field label="Contact person"><input {...inp('contactName')} /></Field>
+            <Field label="Contact phone"><input {...inp('contactPhone')} /></Field>
+          </div>
+          <AddressFields title="Plant address (in the GSTIN's state)" value={F.address} states={states} onChange={(a) => setF({ address: a })} />
+        </>)}
+        {(edit.kind === 'seg' || edit.kind === 'pg') && (
+          <div className="form-grid">
+            <Field label="Letter"><input className="mono" maxLength={1} disabled={!isAdd} {...inp('code', { upper: true })} /></Field>
+            <Field label="Name"><input {...inp('name')} /></Field>
+            <Field label={edit.kind === 'seg' ? 'Definition (type of business)' : 'Definition (product line)'} wide><textarea rows={3} {...inp('description')} /></Field>
+          </div>)}
+        {edit.kind === 'pc' && (
+          <div className="form-grid">
+            <Field label="Plant" hint="each plant adopts one profit centre"><select disabled={!isAdd} {...inp('plant')}><option value="">Choose…</option>
+              {d.plants.filter((p) => !isAdd || (!p.profit_centre && p.active)).map((p) => <option key={p.code} value={p.code}>{p.code} · {p.name}</option>)}</select></Field>
+            <Field label="Code"><input className="mono" disabled value={`${F.plant || '····'}${F.segment || '·'}${F.productGroup || '·'}`} /></Field>
+            <Field label="Segment"><select {...inp('segment')}><option value="">Choose…</option>{units.filter((s) => s.active || s.code === F.segment).map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select></Field>
+            <Field label="Product group"><select {...inp('productGroup')}><option value="">Choose…</option>{products.filter((s) => s.active || s.code === F.productGroup).map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select></Field>
+            <Field label="Name" wide><input {...inp('name')} /></Field>
+            <Field label="Description" wide><textarea rows={2} {...inp('description')} /></Field>
+          </div>)}
+        {edit.kind === 'cc' && (
+          <div className="form-grid">
+            <Field label="Profit centre"><select disabled={!isAdd} {...inp('profitCentre')}><option value="">Choose…</option>{d.profitCentres.filter((p) => p.active).map((p) => <option key={p.code} value={p.code}>{p.code} · {p.name}</option>)}</select></Field>
+            <Field label="Department"><select disabled={!isAdd} {...inp('department')}><option value="">Choose…</option>{cat.departments.map((x) => <option key={x.letter} value={x.letter}>{x.letter} · {x.name}</option>)}</select></Field>
+            <Field label="Number"><input className="mono" maxLength={2} disabled={!isAdd} {...inp('num')} /></Field>
+            <Field label="Code"><input className="mono" disabled value={`${F.profitCentre || '······'}${F.department || '·'}${F.num || '··'}`} /></Field>
+            <Field label="Name" wide><input {...inp('name')} /></Field>
+          </div>)}
+        {edit.kind === 'tpl' && (
+          <div className="form-grid">
+            <Field label="Department"><select {...inp('letter')}>{cat.departments.map((x) => <option key={x.letter} value={x.letter}>{x.letter} · {x.name}</option>)}</select></Field>
+            <Field label="Number"><input className="mono" maxLength={2} {...inp('num')} /></Field>
+            <Field label="Name" wide><input {...inp('name')} /></Field>
+            <Field label="Segments (letters, comma separated; empty = all)" wide><input {...inp('unitSegments', { upper: true })} /></Field>
+          </div>)}
+      </Panel>)
+  })()
+
+  /* ------------------------------------------------ tables */
+  const addBtn = (kind, form, label) => canEdit && <button className="btn primary small" onClick={() => setEdit({ kind, mode: 'add', form })}>{label}</button>
+  const body = {
+    group: (
+      <div className="card">
+        <div className="row-between"><h3>{d.group.name} <span className="muted small mono">{d.group.code}</span></h3>
+          {canEdit && <button className="btn small" onClick={() => setEdit({ kind: 'group', mode: 'edit', form: { code: d.group.code, currency: d.group.group_currency, name: d.group.name, description: d.group.description || '', website: d.group.website || '', contactName: d.group.contact_name || '', contactEmail: d.group.contact_email || '', contactPhone: d.group.contact_phone || '', address: d.group.address || { ...EMPTY_ADDR } } })}>Edit</button>}</div>
+        <dl className="facts">
+          <div><dt>Description</dt><dd>{d.group.description || '-'}</dd></div>
+          <div><dt>Group currency</dt><dd>{d.group.group_currency}</dd></div>
+          <div><dt>Office</dt><dd>{fmtAddr(d.group.address) || '-'}</dd></div>
+          <div><dt>Contact</dt><dd>{[d.group.contact_name, d.group.contact_email, d.group.contact_phone].filter(Boolean).join(' · ') || '-'}</dd></div>
+          <div><dt>Website</dt><dd>{d.group.website || '-'}</dd></div>
+          <div><dt>Legal entities</dt><dd>{d.legalEntities.length}</dd></div>
+        </dl>
+        <p className="muted small">Adding, closing or deleting a whole group is done by the platform administrator, not inside the group.</p>
+      </div>),
+    le: (<>
+      <div className="tab-actions">{addBtn('le', { code: '', shortCode: '', name: '', pan: '', entityType: 'company', registrationNo: '', tan: '', incorporationDate: '', regAddress: { ...EMPTY_ADDR }, corpSame: true, corpAddress: { ...EMPTY_ADDR }, jvThresholdInr: '', cutoverDate: '' }, 'Add legal entity')}</div>
+      <table className="grid">
+        <thead><tr><th>LE</th><th>Short</th><th>Constitution</th><th>CIN / registration</th><th>PAN</th><th>TAN</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          {d.legalEntities.map((e) => (<Fragment key={e.code}>
+            <tr className={!e.active ? 'tint' : ''}>
+              <td><a href="#/org" onClick={(x) => { x.preventDefault(); setOpen(open === e.code ? null : e.code) }}><b>{e.code}</b></a> <span className="muted small">{e.name}</span></td>
+              <td className="mono">{e.short_code}</td><td>{ENTITY_TYPES[e.entity_type]}</td><td className="mono small">{e.registration_no || '-'}</td>
+              <td className="mono">{e.pan}</td><td className="mono">{e.tan || '-'}</td><td><Status active={e.active} /></td>
+              <td><RowActions canEdit={canEdit} active={e.active}
+                onEdit={() => setEdit({ kind: 'le', mode: 'edit', key: e.code, form: { shortCode: e.short_code, name: e.name, pan: e.pan, entityType: e.entity_type, registrationNo: e.registration_no || '', tan: e.tan || '', incorporationDate: e.incorporation_date || '', website: e.website || '', contactName: e.contact_name || '', contactDesignation: e.contact_designation || '', contactEmail: e.contact_email || '', contactPhone: e.contact_phone || '', jvThresholdInr: e.jv_threshold_inr ?? '', cutoverDate: e.cutover_date || '', regAddress: e.reg_address || { ...EMPTY_ADDR }, corpSame: !e.corp_address, corpAddress: e.corp_address || { ...EMPTY_ADDR } } })}
+                onToggle={() => toggle('legal-entities', e.code, e.active)} onDelete={() => remove(`/org/legal-entities/${e.code}`, e.code)}
+                deleteNote="Only an entity without GSTINs, journals or cost centres; otherwise deactivate" /></td>
+            </tr>
+            {open === e.code && (
+              <tr className="detail-row"><td colSpan={8}>
+                <dl className="facts">
+                  <div><dt>Registered office</dt><dd>{fmtAddr(e.reg_address) || '-'}</dd></div>
+                  <div><dt>Corporate office</dt><dd>{e.corp_address ? fmtAddr(e.corp_address) : 'Same as registered office'}</dd></div>
+                  <div><dt>Contact</dt><dd>{[e.contact_name, e.contact_designation, e.contact_email, e.contact_phone].filter(Boolean).join(' · ') || '-'}</dd></div>
+                  <div><dt>Incorporated</dt><dd>{e.incorporation_date || '-'}</dd></div>
+                  <div><dt>Approval limit</dt><dd>₹{Number(e.jv_threshold_inr || 0).toLocaleString('en-IN')}</dd></div>
+                  <div><dt>Cut-over</dt><dd>{e.cutover_date || '-'}</dd></div>
+                  <div><dt>GSTINs</dt><dd>{d.businessPlaces.filter((b) => b.le === e.code).map((b) => b.gstin).join(', ') || '-'}</dd></div>
+                  <div><dt>Journals</dt><dd>{e.journals}</dd></div>
+                </dl>
+              </td></tr>)}
+          </Fragment>))}
+        </tbody>
+      </table>
+    </>),
+    bp: (<>
+      <div className="tab-actions">{addBtn('bp', { le: '', code: '', gstin: '', name: '', sapCode: '', tdsSection: '', address: { ...EMPTY_ADDR } }, 'Add GSTIN')}</div>
+      <table className="grid">
+        <thead><tr><th>Business place</th><th>LE</th><th>GSTIN</th><th>State</th><th>SAP code</th><th>TDS section</th><th>Address</th><th>Status</th><th></th></tr></thead>
+        <tbody>{d.businessPlaces.map((b) => (
+          <tr key={b.code} className={!b.active ? 'tint' : ''}>
+            <td><b>{b.code}</b> <span className="muted small">{b.name}</span></td><td>{b.le}</td><td className="mono">{b.gstin}</td>
+            <td>{b.state_code} {states.find((s) => s.code === b.state_code)?.abbr}</td><td className="mono">{b.sap_code || '-'}</td><td className="mono">{b.tds_section || '-'}</td>
+            <td className="small">{fmtAddr(b.address) || <span className="muted">-</span>}</td><td><Status active={b.active} /></td>
+            <td><RowActions canEdit={canEdit} active={b.active}
+              onEdit={() => setEdit({ kind: 'bp', mode: 'edit', key: b.code, form: { le: b.le, code: b.code, gstin: b.gstin, name: b.name, sapCode: b.sap_code || '', tdsSection: b.tds_section || '', address: b.address || { ...EMPTY_ADDR, stateCode: b.state_code } } })}
+              onToggle={() => toggle('business-places', b.code, b.active)} onDelete={() => remove(`/org/business-places/${b.code}`, b.code)} /></td>
+          </tr>))}</tbody>
+      </table>
+    </>),
+    plant: (<>
+      <div className="tab-actions">{addBtn('plant', { le: '', businessPlace: '', code: '', name: '', function: '', contactName: '', contactPhone: '', address: { ...EMPTY_ADDR } }, 'Add plant')}</div>
+      <table className="grid">
+        <thead><tr><th>Plant</th><th>Name</th><th>LE</th><th>GSTIN</th><th>Function</th><th>Profit centre</th><th>Address</th><th>Status</th><th></th></tr></thead>
+        <tbody>{d.plants.map((p) => (
+          <tr key={p.code} className={!p.active ? 'tint' : ''}>
+            <td className="mono">{p.code}</td><td>{p.name}</td><td>{p.le}</td><td>{p.business_place}</td>
+            <td>{p.function ? <>{p.function} <span className="muted small">{PLANT_FUNCTIONS[p.function]}</span></> : '-'}</td>
+            <td className="mono">{p.profit_centre || <span className="bad-text small">none yet</span>}</td>
+            <td className="small">{fmtAddr(p.address) || <span className="muted">-</span>}</td><td><Status active={p.active} /></td>
+            <td><RowActions canEdit={canEdit} active={p.active}
+              onEdit={() => setEdit({ kind: 'plant', mode: 'edit', key: p.code, form: { le: p.le, businessPlace: p.business_place, code: p.code, name: p.name, function: p.function || '', contactName: p.contact_name || '', contactPhone: p.contact_phone || '', address: p.address || { ...EMPTY_ADDR } } })}
+              onToggle={() => toggle('plants', p.code, p.active)} onDelete={() => remove(`/org/plants/${p.code}`, p.code)} /></td>
+          </tr>))}</tbody>
+      </table>
+    </>),
+    ...Object.fromEntries([['seg', units, 'unit', 'Add segment'], ['pg', products, 'product', 'Add product group']].map(([k, list, kind, label]) => [k, (<>
+      <div className="tab-actions">{addBtn(k, { code: '', name: '', description: '' }, label)}</div>
+      <table className="grid">
+        <thead><tr><th>Letter</th><th>Name</th><th>Definition</th><th className="num">Profit centres</th><th>Status</th><th></th></tr></thead>
+        <tbody>{list.map((s) => (
+          <tr key={s.code} className={!s.active ? 'tint' : ''}>
+            <td className="mono"><b>{s.code}</b></td><td>{s.name}</td><td className="small">{s.description || <span className="bad-text">definition missing</span>}</td>
+            <td className="num">{s.profit_centres}</td><td><Status active={s.active} /></td>
+            <td><RowActions canEdit={canEdit} active={s.active}
+              onEdit={() => setEdit({ kind: k, mode: 'edit', key: s.code, form: { code: s.code, name: s.name, description: s.description || '' } })}
+              onToggle={() => toggle(`segments-${kind}`, s.code, s.active)} onDelete={() => remove(`/org/segments/${kind}/${s.code}`, s.code)} /></td>
+          </tr>))}</tbody>
+      </table>
+    </>)])),
+    pc: (<>
+      <div className="tab-actions">{addBtn('pc', { plant: '', segment: '', productGroup: '', name: '', description: '' }, 'Add profit centre')}</div>
+      <table className="grid">
+        <thead><tr><th>Profit centre</th><th>Plant</th><th>Segment</th><th>Product group</th><th>LE</th><th className="num">Cost centres</th><th>Status</th><th></th></tr></thead>
+        <tbody>{d.profitCentres.map((p) => (
+          <tr key={p.code} className={!p.active ? 'tint' : ''}>
+            <td><span className="mono"><b>{p.code}</b></span> <span className="muted small">{p.name}</span></td><td className="mono">{p.plant}</td>
+            <td>{p.segment} <span className="muted small">{units.find((s) => s.code === p.segment)?.name}</span></td>
+            <td>{p.product_group} <span className="muted small">{products.find((s) => s.code === p.product_group)?.name}</span></td>
+            <td>{p.le}</td><td className="num">{p.cost_centres}</td><td><Status active={p.active} /></td>
+            <td><RowActions canEdit={canEdit} active={p.active}
+              onEdit={() => setEdit({ kind: 'pc', mode: 'edit', key: p.code, form: { plant: p.plant, segment: p.segment, productGroup: p.product_group, name: p.name, description: p.description || '' } })}
+              onToggle={() => toggle('profit-centres', p.code, p.active)} onDelete={() => remove(`/org/profit-centres/${p.code}`, p.code)} /></td>
+          </tr>))}</tbody>
+      </table>
+    </>),
+    cc: (<>
+      <div className="tab-actions">{addBtn('cc', { profitCentre: '', department: '', num: '', name: '' }, 'Add cost centre')}</div>
+      <table className="grid">
+        <thead><tr><th>Cost centre</th><th>Name</th><th>Department</th><th>Profit centre</th><th>Status</th><th></th></tr></thead>
+        <tbody>{d.costCentres.map((c) => (
+          <tr key={c.code} className={!c.active ? 'tint' : ''}>
+            <td className="mono"><b>{c.code}</b></td><td>{c.name}</td><td>{c.dept_letter ? `${c.dept_letter} · ${c.department}` : '-'}</td><td className="mono">{c.profit_centre}</td>
+            <td><Status active={c.active} /></td>
+            <td><RowActions canEdit={canEdit} active={c.active}
+              onEdit={() => setEdit({ kind: 'cc', mode: 'edit', key: c.code, form: { profitCentre: c.profit_centre, department: c.dept_letter, num: c.code.slice(-2), name: c.name } })}
+              onToggle={() => toggle('cost-centres', c.code, c.active)} onDelete={() => remove(`/org/cost-centres/${c.code}`, c.code)} /></td>
+          </tr>))}</tbody>
+      </table>
+    </>),
+    cat: (<>
+      <div className="tab-actions">{addBtn('tpl', { letter: 'A', num: '', name: '', unitSegments: '' }, 'Add template')}</div>
+      <table className="grid">
+        <thead><tr><th>Code</th><th>Department</th><th>Name</th><th>Segments</th></tr></thead>
+        <tbody>
+          {!cat.templates.length && <tr><td colSpan={4} className="empty">No templates yet.</td></tr>}
+          {cat.templates.map((t) => <tr key={t.letter + t.num}><td className="mono">{t.letter}{t.num}</td><td>{cat.departments.find((x) => x.letter === t.letter)?.name}</td><td>{t.name}</td><td>{t.unit_segments?.join(', ') || <span className="muted">all</span>}</td></tr>)}
+        </tbody>
+      </table>
+      {canEdit && cat.templates.length > 0 && (
+        <div className="card">
+          <h3>Create from catalogue</h3>
+          <p className="muted small">Copies every template that fits the profit centre's segment, skipping ones it already has.</p>
+          <div className="chips">{d.profitCentres.filter((p) => p.active).map((p) => <button key={p.code} className="btn small" onClick={() => generate(p.code)}>{p.code}</button>)}</div>
+        </div>)}
+    </>),
+  }
+
+  return (
+    <section>
+      <div className="page-head"><h1>Organisation structure <small>OX18</small></h1></div>
+      <div className="tabs" role="tablist">
+        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setEdit(null) }}>{l}</button>)}
+      </div>
+      <p className="muted small tab-help">{TAB_HELP[tab]}</p>
+      <ErrorBox error={error} />
+      {note && <div className="alert ok">{note}</div>}
+      {panel}
+      {body[tab]}
+    </section>
+  )
+}

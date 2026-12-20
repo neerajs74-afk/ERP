@@ -44,6 +44,8 @@ SELECT pg_temp.expect_error('Plant code must be two digits + short code',
   format($q$INSERT INTO erp.plant (tenant_id, le_id, bplace_id, code, name) VALUES (erp.current_tenant(), %L, %L, '01AB', 'Wrong')$q$, :LE, :BP), 'ERP-ORG-002');
 INSERT INTO plant (plant_id, tenant_id, le_id, bplace_id, code, name, function)
 VALUES ('c9100000-0000-0000-0000-000000000001', current_tenant(), :LE, :BP, '01XY', 'Crushing plant', 'COF');
+INSERT INTO plant (plant_id, tenant_id, le_id, bplace_id, code, name, function)
+VALUES ('c9100000-0000-0000-0000-000000000002', current_tenant(), :LE, :BP, '02XY', 'Packing plant', 'PKG');
 SELECT pg_temp.check('Plant 01XY accepted with function', (SELECT function::text FROM plant WHERE code = '01XY') = 'COF', 'COF');
 
 SELECT pg_temp.expect_error('Segment code is one letter',
@@ -67,7 +69,7 @@ SELECT pg_temp.expect_error('PC code must be plant + unit + product',
      VALUES (erp.current_tenant(), 'd9000000-0000-0000-0000-000000000001', 'd9000000-0000-0000-0000-000000000003', 'c9100000-0000-0000-0000-000000000001', 'XXPE', 'x')$q$, 'ERP-ORG-008');
 INSERT INTO profit_centre (pc_id, tenant_id, segment_id, product_segment_id, plant_id, code, name) VALUES
  ('e9000000-0000-0000-0000-000000000001', current_tenant(), 'd9000000-0000-0000-0000-000000000001', 'd9000000-0000-0000-0000-000000000003', 'c9100000-0000-0000-0000-000000000001', '01XYPE', 'Crushing - edible oil'),
- ('e9000000-0000-0000-0000-000000000002', current_tenant(), 'd9000000-0000-0000-0000-000000000002', 'd9000000-0000-0000-0000-000000000003', 'c9100000-0000-0000-0000-000000000001', '01XYKE', 'Packaging - edible oil');
+ ('e9000000-0000-0000-0000-000000000002', current_tenant(), 'd9000000-0000-0000-0000-000000000002', 'd9000000-0000-0000-0000-000000000003', 'c9100000-0000-0000-0000-000000000002', '02XYKE', 'Packaging - edible oil');
 SELECT pg_temp.check('Plant PC assigned to the plant''s LE automatically',
   (SELECT array_agg(le_id) FROM profit_centre_le WHERE pc_id = 'e9000000-0000-0000-0000-000000000001') = ARRAY[:LE::uuid], 'one LE');
 SELECT pg_temp.expect_error('Plant PC cannot be used in another LE',
@@ -111,7 +113,7 @@ SELECT pg_temp.check('Line carries unit and product segment from the PC',
   (SELECT segment_id = 'd0000000-0000-0000-0000-000000000003' AND product_segment_id = 'd0000000-0000-0000-0000-000000000013'
      FROM journal_line WHERE doc_id = '99000000-0000-0000-0000-000000000001'), 'A + C');
 SELECT pg_temp.expect_error('PC segments fixed once it has postings',
-  $q$UPDATE erp.profit_centre SET product_segment_id = 'd0000000-0000-0000-0000-000000000011', code = '01XZAE' WHERE code = '01XZAC'$q$, 'ERP-ORG-009');
+  $q$UPDATE erp.profit_centre SET product_segment_id = 'd0000000-0000-0000-0000-000000000011', code = '03XZAE' WHERE code = '03XZAC'$q$, 'ERP-ORG-009');
 SELECT pg_temp.check('Unit and product segment may share a letter',
   (SELECT count(*) FROM segment WHERE code = 'A') = 2, 'A admin / A agri');
 

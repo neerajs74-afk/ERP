@@ -3,7 +3,8 @@ import { api, loadSession, saveSession, setAuthMode } from './api'
 import { EnrollMfa, Login, SetPassword, Users, VerifyMfa } from './auth'
 import { Inbox, JournalEntry, JournalList, JournalView } from './journals'
 import { BpLedger, Periods, TrialBalance } from './reports'
-import { GstSeries, MaterialGroups, Migration, OrgStructure } from './setup'
+import { GstSeries, MaterialGroups, Migration } from './setup'
+import { OrgMasters } from './orgmasters'
 import { MaterialTypes, Materials } from './materials'
 import { screenInfo } from './screenInfo'
 import './styles.css'
@@ -188,7 +189,7 @@ export default function App() {
   else if (path === '/users') page = <Users ctx={ctx} />
   else if (path === '/migration') page = <Migration ctx={ctx} />
   else if (path === '/series') page = <GstSeries ctx={ctx} />
-  else if (path === '/org') page = <OrgStructure ctx={ctx} />
+  else if (path === '/org') page = <OrgMasters ctx={ctx} />
   else if (path === '/material-groups') page = <MaterialGroups ctx={ctx} />
   else if (path === '/materials') page = <Materials ctx={ctx} code={query.get('code')} />
   else if (path === '/material-types') page = <MaterialTypes ctx={ctx} />

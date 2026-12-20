@@ -1,0 +1,126 @@
+import { execSync } from 'child_process';
+import path from 'path';
+import { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+
+const PGHOST = process.env.PGHOST ?? '/tmp/pgt';
+const PGPORT = process.env.PGPORT ?? '5433';
+const DB = 'erp_orgadmin_test';
+const root = path.resolve(__dirname, '../..');
+const psql = (args: string) =>
+  execSync(`psql -h ${PGHOST} -p ${PGPORT} -U postgres -v ON_ERROR_STOP=1 -q -tA ${args}`, { stdio: 'pipe' }).toString().trim();
+const T = 'a0000000-0000-0000-0000-000000000001';
+const U = { maker: '30000000-0000-0000-0000-000000000001', fc: '30000000-0000-0000-0000-000000000004' };
+const as = (u: string) => ({ 'x-tenant-id': T, 'x-user-id': u });
+const addr = (state: string, pin: string) => ({ line1: '5 Test Lane', ward: 'Ward 3', taluka: 'Test Taluka', district: 'Test District', city: 'Test City', stateCode: state, pin });
+
+let app: INestApplication;
+beforeAll(async () => {
+  psql(`-c "DROP DATABASE IF EXISTS ${DB} WITH (FORCE)" -c "CREATE DATABASE ${DB}"`);
+  const files = execSync(`ls ${root}/db/migrations/*.sql`).toString().trim().split('\n');
+  for (const f of [...files, `${root}/db/seed/0001_synthetic_abg.sql`]) psql(`-d ${DB} -f ${f}`);
+  Object.assign(process.env, { DATABASE_URL: `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`, AUTH_MODE: 'dev', MAIL_PROVIDER: 'none' });
+  const { createApp } = await import('../src/app');
+  app = await createApp();
+  await app.init();
+}, 60000);
+afterAll(async () => { await app?.close(); });
+
+describe('Organisation masters: add, change, activate, delete', () => {
+  const http = () => request(app.getHttpServer());
+
+  it('shows full details', async () => {
+    const r = await http().get('/api/v1/org/details').set(as(U.maker)).expect(200);
+    expect(r.body.group).toMatchObject({ code: 'ABG', contact_email: 'office@abg.test' });
+    const xyz = r.body.legalEntities.find((e: any) => e.code === 'XYZL');
+    expect(xyz).toMatchObject({ registration_no: 'U10402UP2012PLC054321', tan: 'LKNX12345A', active: true });
+    expect(xyz.reg_address).toMatchObject({ district: 'Mathura', stateCode: '09', pin: '281001' });
+    expect(r.body.plants.find((p: any) => p.code === '03XZ')).toMatchObject({ function: 'HOF', profit_centre: '03XZAC' });
+    expect(r.body.segments.find((s: any) => s.code === 'E' && s.kind === 'product').description).toMatch(/Edible oils/);
+    const states = await http().get('/api/v1/org/states').set(as(U.maker)).expect(200);
+    expect(states.body.find((s: any) => s.code === '09').name).toBe('Uttar Pradesh');
+  });
+
+  it('edits the group', async () => {
+    await http().put('/api/v1/org/group').set(as(U.maker)).send({ name: 'x y' }).expect(403);
+    await http().put('/api/v1/org/group').set(as(U.fc))
+      .send({ name: 'AB Group (synthetic)', description: 'Test group', contactEmail: 'hq@abg.test', address: addr('09', '281001') }).expect(200);
+    const r = await http().get('/api/v1/org/details').set(as(U.maker)).expect(200);
+    expect(r.body.group).toMatchObject({ contact_email: 'hq@abg.test', description: 'Test group' });
+    expect(r.body.group.address.taluka).toBe('Test Taluka');
+  });
+
+  it('adds a legal entity with details, its fiscal year, then deletes it', async () => {
+    const bad = await http().post('/api/v1/org/legal-entities').set(as(U.fc))
+      .send({ code: 'NEWL', shortCode: 'NW', name: 'New Entity Ltd', pan: 'NEWPL9999N', registrationNo: 'U12345UP2020PLC12345' }).expect(422);
+    expect(bad.body.code).toBe('ERP-DB-23514');
+    const ok = await http().post('/api/v1/org/legal-entities').set(as(U.fc))
+      .send({ code: 'NEWL', shortCode: 'NW', name: 'New Entity Ltd', pan: 'NEWPL9999N', registrationNo: 'U10402UP2020PLC123456',
+              tan: 'LKNN11111N', regAddress: addr('09', '281001'), corpAddress: null, contactName: 'Test Person', contactEmail: 'a@new.test' }).expect(201);
+    expect(ok.body.code).toBe('NEWL');
+    const per = await http().get(`/api/v1/periods/NEWL/${ok.body.fiscalYear}`).set(as(U.fc)).expect(200);
+    expect(per.body).toHaveLength(16);
+    await http().put('/api/v1/org/legal-entities/NEWL').set(as(U.fc))
+      .send({ shortCode: 'NW', name: 'New Entity Limited', pan: 'NEWPL9999N', corpAddress: addr('07', '110001') }).expect(200);
+    let d = await http().get('/api/v1/org/details').set(as(U.maker)).expect(200);
+    expect(d.body.legalEntities.find((e: any) => e.code === 'NEWL')).toMatchObject({ name: 'New Entity Limited', corp_address: { stateCode: '07' } });
+    await http().delete('/api/v1/org/legal-entities/NEWL').set(as(U.fc)).expect(200);
+    d = await http().get('/api/v1/org/details').set(as(U.maker)).expect(200);
+    expect(d.body.legalEntities.map((e: any) => e.code)).toEqual(['UVWL', 'XYZL']);
+    const used = await http().delete('/api/v1/org/legal-entities/XYZL').set(as(U.fc)).expect(422);
+    expect(used.body.code).toBe('ERP-ORG-027');
+  });
+
+  it('adds a GSTIN and a plant, and refuses an address in another state', async () => {
+    const wrong = await http().post('/api/v1/org/business-places').set(as(U.fc))
+      .send({ code: 'XYZ-MH', le: 'XYZL', gstin: '27XYZPL1234C1Z3', name: 'XYZ Mumbai', address: addr('09', '281001') }).expect(422);
+    expect(wrong.body.code).toBe('ERP-ORG-020');
+    await http().post('/api/v1/org/business-places').set(as(U.fc))
+      .send({ code: 'XYZ-MH', le: 'XYZL', gstin: '27XYZPL1234C1Z3', name: 'XYZ Mumbai', sapCode: 'XZ03', address: addr('27', '400001') }).expect(201);
+    const code = await http().post('/api/v1/org/plants').set(as(U.fc))
+      .send({ code: '04AB', le: 'XYZL', businessPlace: 'XYZ-MH', name: 'Mumbai depot', function: 'CNF' }).expect(422);
+    expect(code.body.code).toBe('ERP-ORG-002');
+    await http().post('/api/v1/org/plants').set(as(U.fc))
+      .send({ code: '04XZ', le: 'XYZL', businessPlace: 'XYZ-MH', name: 'Mumbai depot', function: 'CNF', address: addr('27', '400001') }).expect(201);
+  });
+
+  it('adds a segment and product group, and one profit centre per plant', async () => {
+    await http().post('/api/v1/org/segments/unit').set(as(U.fc)).send({ code: 'C', name: 'C&F', description: 'Carrying and forwarding of finished goods' }).expect(201);
+    await http().post('/api/v1/org/segments/product').set(as(U.fc)).send({ code: 'F', name: 'FMCG', description: 'Packaged consumer goods' }).expect(201);
+    const pc = await http().post('/api/v1/org/profit-centres').set(as(U.fc))
+      .send({ plant: '04XZ', segment: 'C', productGroup: 'E', name: 'Mumbai depot - C&F, edible oil' }).expect(201);
+    expect(pc.body.code).toBe('04XZCE');
+    const second = await http().post('/api/v1/org/profit-centres').set(as(U.fc))
+      .send({ plant: '04XZ', segment: 'C', productGroup: 'F', name: 'second' }).expect(422);
+    expect(second.body.code).toBe('ERP-DB-23505');
+    const ch = await http().put('/api/v1/org/profit-centres/04XZCE').set(as(U.fc))
+      .send({ segment: 'C', productGroup: 'F', name: 'Mumbai depot - C&F, FMCG' }).expect(200);
+    expect(ch.body.code).toBe('04XZCF');
+    await http().post('/api/v1/org/cost-centres').set(as(U.fc)).send({ profitCentre: '04XZCF', department: 'H', num: '01', name: 'Depot logistics' }).expect(201);
+    const busy = await http().put('/api/v1/org/profit-centres/04XZCF').set(as(U.fc))
+      .send({ segment: 'C', productGroup: 'E', name: 'back' }).expect(422);
+    expect(busy.body.code).toBe('ERP-ORG-025');
+  });
+
+  it('deactivates and reactivates, and deletes only what is unused', async () => {
+    await http().post('/api/v1/org/segments-product/F/active').set(as(U.fc)).send({ active: false }).expect(201);
+    let d = await http().get('/api/v1/org/details').set(as(U.maker)).expect(200);
+    expect(d.body.segments.find((s: any) => s.code === 'F' && s.kind === 'product').active).toBe(false);
+    await http().post('/api/v1/org/profit-centres/04XZCF/active').set(as(U.fc)).send({ active: false }).expect(201);
+    const cc = await http().post('/api/v1/org/cost-centres').set(as(U.fc)).send({ profitCentre: '04XZCF', department: 'H', num: '02', name: 'Second desk' }).expect(422);
+    expect(cc.body.code).toBe('ERP-ORG-023');
+    await http().post('/api/v1/org/profit-centres/04XZCF/active').set(as(U.fc)).send({ active: true }).expect(201);
+    const inUse = await http().delete('/api/v1/org/profit-centres/04XZCF').set(as(U.fc)).expect(422);
+    expect(inUse.body).toMatchObject({ code: 'ERP-ORG-030' });
+    expect(inUse.body.message).toMatch(/cost centre/);
+    await http().delete('/api/v1/org/cost-centres/04XZCFH01').set(as(U.fc)).expect(200);
+    await http().delete('/api/v1/org/profit-centres/04XZCF').set(as(U.fc)).expect(200);
+    await http().delete('/api/v1/org/plants/04XZ').set(as(U.fc)).expect(200);
+    await http().delete('/api/v1/org/business-places/XYZ-MH').set(as(U.fc)).expect(200);
+    const seg = await http().delete('/api/v1/org/segments/unit/P').set(as(U.fc)).expect(422);
+    expect(seg.body.code).toBe('ERP-ORG-030');
+    await http().delete('/api/v1/org/segments/product/F').set(as(U.fc)).expect(200);
+    await http().post('/api/v1/org/legal-entities/XYZL/active').set(as(U.maker)).send({ active: false }).expect(403);
+    await http().post('/api/v1/org/nothing/X/active').set(as(U.fc)).send({ active: false }).expect(404);
+  });
+});

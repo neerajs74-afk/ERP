@@ -30,7 +30,7 @@ let app: INestApplication;
 beforeAll(async () => {
   psql(`-c "DROP DATABASE IF EXISTS ${DB} WITH (FORCE)" -c "CREATE DATABASE ${DB}"`);
   for (const f of ['migrations/0001_ledger_core.sql', 'migrations/0002_auth.sql', 'migrations/0003_permissions_numbering_evidence.sql',
-                   'migrations/0004_gst_series_ob_acceptance.sql', 'migrations/0005_org_coding_segments_cc_templates.sql', 'migrations/0006_structured_periods_material_group.sql', 'migrations/0007_material_master.sql', 'seed/0001_synthetic_abg.sql']) psql(`-d ${DB} -f ${root}/db/${f}`);
+                   'migrations/0004_gst_series_ob_acceptance.sql', 'migrations/0005_org_coding_segments_cc_templates.sql', 'migrations/0006_structured_periods_material_group.sql', 'migrations/0007_material_master.sql', 'migrations/0008_org_master_details.sql', 'seed/0001_synthetic_abg.sql']) psql(`-d ${DB} -f ${root}/db/${f}`);
   Object.assign(process.env, { DATABASE_URL: `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`, AUTH_MODE: 'dev', MAIL_PROVIDER: 'none' });
   const { createApp } = await import('../src/app');
   app = await createApp();
@@ -52,7 +52,7 @@ describe('Opening balance upload, guided acceptance, delete for reload', () => {
 
   it('rejects a file with errors row by row and loads nothing', async () => {
     const csv = 'account_code,business_place,profit_centre,cost_centre,balance,text\n' +
-      '100100,XYZ-UP,01XZAC,,250000,Bank\n200100,XYZ-UP,01XZAC,,-5000,Vendors\n500100,XYZ-UP,01XZAC,,1200,Rent YTD\n777777,XYZ-UP,01XZAC,,10,?\n300100,XYZ-UP,01XZAC,,abc,Capital\n';
+      '100100,XYZ-UP,03XZAC,,250000,Bank\n200100,XYZ-UP,03XZAC,,-5000,Vendors\n500100,XYZ-UP,03XZAC,,1200,Rent YTD\n777777,XYZ-UP,03XZAC,,10,?\n300100,XYZ-UP,03XZAC,,abc,Capital\n';
     const r = await up('gl', csv).expect(422);
     expect(r.body.code).toBe('ERP-OB-020');
     expect(r.body.rows.map((x: any) => x.row)).toEqual([3, 4, 5, 6]);
@@ -64,12 +64,12 @@ describe('Opening balance upload, guided acceptance, delete for reload', () => {
 
   it('stages GL balances and open items with automatic clearing lines and the source file as evidence', async () => {
     const gl = await up('gl', 'account_code,business_place,profit_centre,cost_centre,balance,text\n' +
-      '100100,XYZ-UP,01XZAC,,"2,50,000.00",HDFC\n120100,XYZ-KA,01XZPE,,40000,Raw material\n300100,XYZ-UP,01XZAC,,"(2,45,500)",Share capital\n500100,XYZ-UP,01XZAC,01XZACA01,1500,Rent YTD\n').expect(201);
-    expect(gl.body.lines).toBe(6);          // 4 rows + clearing for XYZ-UP/01XZAC and XYZ-KA/01XZPE
+      '100100,XYZ-UP,03XZAC,,"2,50,000.00",HDFC\n120100,XYZ-KA,01XZPE,,40000,Raw material\n300100,XYZ-UP,03XZAC,,"(2,45,500)",Share capital\n500100,XYZ-UP,03XZAC,03XZACA01,1500,Rent YTD\n').expect(201);
+    expect(gl.body.lines).toBe(6);          // 4 rows + clearing for XYZ-UP/03XZAC and XYZ-KA/01XZPE
     const oi = await up('open_items', 'role,bp_code,reference,document_date,due_date,amount,business_place,profit_centre,text\n' +
-      'vendor,V0001,SKT/1123,2026-11-12,2026-12-27,18500,XYZ-UP,01XZAC,Freight\n' +
-      'customer,C0001,XYZ/INV/0981,2026-11-20,2026-12-20,64000,XYZ-UP,01XZAC,\n' +
-      'vendor,V0002,ADV-7,2026-11-25,2026-11-25,-10000,XYZ-UP,01XZAC,Advance paid\n').expect(201);
+      'vendor,V0001,SKT/1123,2026-11-12,2026-12-27,18500,XYZ-UP,03XZAC,Freight\n' +
+      'customer,C0001,XYZ/INV/0981,2026-11-20,2026-12-20,64000,XYZ-UP,03XZAC,\n' +
+      'vendor,V0002,ADV-7,2026-11-25,2026-11-25,-10000,XYZ-UP,03XZAC,Advance paid\n').expect(201);
     const doc = await http().get(`/api/v1/journals/${oi.body.docId}`).set(as(FC)).expect(200);
     expect(doc.body.status).toBe('submitted');
     expect(doc.body.evidence_count).toBe(1);
@@ -95,13 +95,13 @@ describe('Opening balance upload, guided acceptance, delete for reload', () => {
   });
 
   it('accepts a clean reload without acknowledgement', async () => {
-    await up('gl', 'account_code,business_place,profit_centre,cost_centre,balance\n100100,XYZ-UP,01XZAC,,250000\n300100,XYZ-UP,01XZAC,,-250000\n').expect(201);
+    await up('gl', 'account_code,business_place,profit_centre,cost_centre,balance\n100100,XYZ-UP,03XZAC,,250000\n300100,XYZ-UP,03XZAC,,-250000\n').expect(201);
     await up('legacy_tb', 'account_code,balance\n100100,250000\n300100,-250000\n').expect(201);
     const st = await http().get('/api/v1/migration/XYZL/status').set(as(FC)).expect(200);
     expect(st.body.needsAcknowledgement).toBe(false);
     const ok = await http().post('/api/v1/migration/XYZL/accept').set(as(FC)).send({}).expect(201);
     expect(ok.body.documents).toBe(1);
-    const again = await up('gl', 'account_code,business_place,profit_centre,cost_centre,balance\n100100,XYZ-UP,01XZAC,,1\n300100,XYZ-UP,01XZAC,,-1\n').expect(422);
+    const again = await up('gl', 'account_code,business_place,profit_centre,cost_centre,balance\n100100,XYZ-UP,03XZAC,,1\n300100,XYZ-UP,03XZAC,,-1\n').expect(422);
     expect(again.body.code).toBe('ERP-OB-001');
   });
 });

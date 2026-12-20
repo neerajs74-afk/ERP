@@ -19,7 +19,7 @@ export class LedgerController {
   @Get('legal-entities')
   legalEntities(@Ctx() ctx: RequestContext) {
     return this.db.withContext(ctx, async (c) => (await c.query(
-      `SELECT code, name, pan, cin, local_currency, independent_rollout, cutover_date, migration_locked, jv_threshold_inr
+      `SELECT code, name, pan, registration_no, local_currency, independent_rollout, cutover_date, migration_locked, jv_threshold_inr
          FROM legal_entity ORDER BY code`)).rows);
   }
 

@@ -30,6 +30,7 @@ psql -d erp -f db/migrations/0004_gst_series_ob_acceptance.sql
 psql -d erp -f db/migrations/0005_org_coding_segments_cc_templates.sql
 psql -d erp -f db/migrations/0006_structured_periods_material_group.sql
 psql -d erp -f db/migrations/0007_material_master.sql
+psql -d erp -f db/migrations/0008_org_master_details.sql
 psql -d erp -f db/seed/0001_synthetic_abg.sql
 cd api && npm install
 DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev   # or AUTH_MODE=session MFA_KEY=... COOKIE_SECURE=false
@@ -101,6 +102,23 @@ Pairs of two characters, odd pairs numeric (00-99), even pairs letters (AA-ZZ): 
 size, packing type (positions can be added). Each pair is a code in its own table and unique across the scheme, so two
 numeric pairs in one code never share a value and any pair names its table. Groups are named from their pairs unless
 given a name (screen OMSF).
+
+## Organisation masters (OX18)
+
+Add, edit, activate / deactivate and delete for every organisation object:
+
+- **Group**: name, description, office address, contact (adding or removing a whole group is a platform task).
+- **Legal entity**: code, short code, constitution, CIN / LLPIN / registration no. (format checked), PAN, TAN,
+  incorporation date, registered and corporate office (ward, taluka, district, city, state, country, PIN), contact,
+  approval limit, cut-over date. A new entity gets the current fiscal year's periods (closed).
+- **GSTIN (business place)**: GSTIN, SAP-style and TDS section codes, address (must be in the GSTIN's state).
+- **Plant**: code (two digits + LE short code), function (incl. HOF head office), address in its GSTIN's state, contact.
+- **Segments** (types of business) and **product groups** (product lines), each with a written definition.
+- **Profit centre** = the segment + product group a plant adopts; **one per plant**; code = plant + segment + product group.
+- **Cost centre** = profit centre + department + two digits; catalogue templates and generator as before.
+
+Inactive objects take no new postings or dependants. Delete works only while nothing uses the object; otherwise the
+screen says what uses it and offers deactivation.
 
 ## Material master (Phase 1)
 
@@ -195,6 +213,7 @@ psql -d erp_t3 -f db/tests/0003_controls_smoke.sql        # 44 checks (fresh DB,
 psql -d erp_t5 -f db/tests/0005_org_coding_smoke.sql      # 24 checks (fresh DB, migrations + seed)
 psql -d erp_t6 -f db/tests/0006_periods_matgroup_smoke.sql # 23 checks (fresh DB, migrations + seed)
 psql -d erp_t7 -f db/tests/0007_material_master_smoke.sql  # 34 checks (fresh DB, migrations + seed)
+psql -d erp_t8 -f db/tests/0008_org_master_smoke.sql      # 25 checks (fresh DB, migrations + seed)
 cd api && npm test                                        # 46 API tests (ledger, sign-in, email, permissions, migration, GST series)
 cd frontend && node e2e/flow.cjs                          # ledger walk-through in Chrome (dev mode)
 cd frontend && node e2e/signin.cjs                        # sign-in walk-through in Chrome (session mode)

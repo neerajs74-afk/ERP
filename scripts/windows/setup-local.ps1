@@ -94,17 +94,26 @@ if (-not (Test-Path (Join-Path $PgData 'PG_VERSION'))) {
 }
 Start-Pg $bin
 
+$files = @(Get-ChildItem (Join-Path $RepoRoot 'db\migrations\*.sql') | Sort-Object Name)
+$files += Get-Item (Join-Path $RepoRoot 'db\seed\0001_synthetic_abg.sql')
+# fingerprint of the schema and seed files; when the code brings new or changed ones, the test database is rebuilt
+$stamp = ($files | ForEach-Object { $_.Name + ':' + (Get-FileHash $_.FullName -Algorithm SHA256).Hash.Substring(0, 12) }) -join ';'
+$stampFile = Join-Path $LocalRoot 'db-stamp.txt'
 $exists = & (Join-Path $bin 'psql.exe') -h localhost -p $PgPort -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$DbName'"
+if ($exists -eq '1' -and (-not (Test-Path $stampFile) -or ((Get-Content $stampFile -Raw).Trim() -ne $stamp))) {
+  Write-Host '    The code has new database changes; rebuilding the local test database (test data only).' -ForegroundColor Yellow
+  Invoke-Psql $bin @('-c', "DROP DATABASE $DbName WITH (FORCE)")
+  $exists = ''
+}
 if ($exists -eq '1') {
-  Write-Ok "Database '$DbName' already exists; kept (use -Reset to rebuild it)"
+  Write-Ok "Database '$DbName' is up to date; kept (use -Reset to rebuild it)"
 } else {
   Invoke-Psql $bin @('-c', "CREATE DATABASE $DbName")
-  $files = @(Get-ChildItem (Join-Path $RepoRoot 'db\migrations\*.sql') | Sort-Object Name)
-  $files += Get-Item (Join-Path $RepoRoot 'db\seed\0001_synthetic_abg.sql')
   foreach ($f in $files) {
     Write-Host "    loading $($f.Name)"
     Invoke-Psql $bin @('-d', $DbName, '-f', $f.FullName)
   }
+  Set-Content -Path $stampFile -Value $stamp
   Write-Ok 'Schema and synthetic test company loaded'
 }
 

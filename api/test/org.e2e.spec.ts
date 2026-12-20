@@ -17,7 +17,7 @@ let app: INestApplication;
 beforeAll(async () => {
   psql(`-c "DROP DATABASE IF EXISTS ${DB} WITH (FORCE)" -c "CREATE DATABASE ${DB}"`);
   for (const f of ['migrations/0001_ledger_core.sql', 'migrations/0002_auth.sql', 'migrations/0003_permissions_numbering_evidence.sql',
-                   'migrations/0004_gst_series_ob_acceptance.sql', 'migrations/0005_org_coding_segments_cc_templates.sql', 'migrations/0006_structured_periods_material_group.sql', 'migrations/0007_material_master.sql', 'seed/0001_synthetic_abg.sql']) {
+                   'migrations/0004_gst_series_ob_acceptance.sql', 'migrations/0005_org_coding_segments_cc_templates.sql', 'migrations/0006_structured_periods_material_group.sql', 'migrations/0007_material_master.sql', 'migrations/0008_org_master_details.sql', 'seed/0001_synthetic_abg.sql']) {
     psql(`-d ${DB} -f ${root}/db/${f}`);
   }
   Object.assign(process.env, { DATABASE_URL: `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`, AUTH_MODE: 'dev', MAIL_PROVIDER: 'none' });
@@ -36,8 +36,8 @@ describe('Organisation structure and cost centre catalogue', () => {
     expect(r.body.legalEntities.map((l: any) => [l.code, l.short_code])).toEqual([['UVWL', 'UV'], ['XYZL', 'XZ']]);
     expect(r.body.plants.find((p: any) => p.code === '01XZ')).toMatchObject({ business_place: 'XYZ-UP', function: 'COF' });
     expect(r.body.segments.filter((s: any) => s.kind === 'product').map((s: any) => s.code)).toEqual(['A', 'C', 'E']);
-    const ac = r.body.profitCentres.find((p: any) => p.code === '01XZAC');
-    expect(ac).toMatchObject({ unit_segment: 'A', product_segment: 'C', plant: '01XZ', legal_entities: ['XYZL'] });
+    const ac = r.body.profitCentres.find((p: any) => p.code === '03XZAC');
+    expect(ac).toMatchObject({ unit_segment: 'A', product_segment: 'C', plant: '03XZ', legal_entities: ['XYZL'] });
     expect(r.body.plantFunctions.COF).toBeDefined();
   });
 

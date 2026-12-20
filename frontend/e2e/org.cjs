@@ -1,5 +1,5 @@
-// Browser walk-through: organisation structure, cost centre catalogue and generator (dev mode).
-// Needs: fresh database (migrations 0001-0005 + seed), API on :3000 with AUTH_MODE=dev, `vite preview` on :4173.
+// Browser walk-through: organisation masters (OX18) - add, edit, deactivate, delete (dev mode).
+// Needs: fresh database (all migrations + seed), API on :3000 with AUTH_MODE=dev, `vite preview` on :4173.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const BASE = process.env.BASE_URL || 'http://localhost:4173';
@@ -12,42 +12,87 @@ fs.mkdirSync(SHOTS, { recursive: true });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const log = (...a) => console.log('•', ...a);
-  const signIn = async (name) => {
-    await page.evaluate(() => localStorage.clear());
-    await page.goto(`${BASE}/#/journals`); await page.reload();
-    await page.getByRole('button', { name: new RegExp(name) }).click();
-    await page.waitForSelector('.who');
-  };
-  await page.goto(BASE);
+  const panel = page.locator('form.edit-panel');
+  const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const byLabel = (scope, label) => scope.locator('label.field').filter({ has: page.locator(':scope > span', { hasText: new RegExp('^' + esc(label)) }) }).first().locator('input, select, textarea').first();
+  const field = (label) => byLabel(panel.locator(':scope > .form-grid'), label);
+  const addrField = (legend, label) => byLabel(panel.locator('fieldset', { hasText: legend }), label);
+  const tab = (name) => page.getByRole('tab', { name }).click();
+  const saved = (text) => page.waitForSelector(`.alert.ok:has-text("${text}")`);
 
-  await signIn('Farhan Controller');
+  await page.goto(BASE); await page.evaluate(() => localStorage.clear()); await page.reload();
+  await page.getByRole('button', { name: /Farhan Controller/ }).click();
+  await page.waitForSelector('.who');
   await page.goto(`${BASE}/#/org`);
-  await page.waitForSelector('text=Cost centre catalogue');
-  log('profit centres:', await page.locator('h2:has-text("Profit centres") + table tbody tr').count());
+  await page.waitForSelector('.tabs');
 
-  const form = page.locator('form.head-form');
-  for (const [letter, num, name, segs] of [['A', '01', 'General admin', ''], ['D', '01', 'Accounts', 'P'], ['K', '01', 'Packing line', 'P']]) {
-    await form.locator('select').selectOption(letter);
-    await form.locator('input').nth(0).fill(num);
-    await form.locator('input').nth(1).fill(name);
-    await form.locator('input').nth(2).fill(segs);
-    await form.getByRole('button', { name: 'Save template' }).click();
-    await page.waitForSelector(`text=Template ${letter}${num} saved.`);
-  }
-  log('templates saved:', await page.locator('h2:has-text("Cost centre catalogue") ~ table').first().locator('tbody tr').count());
+  // legal entities: details, add, edit, deactivate, delete
+  await page.locator('a', { hasText: 'XYZL' }).first().click();
+  log('XYZL registered office:', (await page.locator('.detail-row dd').first().innerText()).slice(0, 70));
+  await page.getByRole('button', { name: 'Add legal entity' }).click();
+  await field('Code').fill('NEWL'); await field('Short code').fill('NW'); await field('Legal name').fill('New Entity Ltd');
+  await field('CIN').fill('U10402UP2020PLC123456'); await field('PAN').fill('NEWPL9999N'); await field('TAN').fill('LKNN11111N');
+  await field('Contact person').fill('Test Person'); await field('Contact e-mail').fill('a@new.test');
+  await addrField('Registered office', 'Address line 1').fill('8 Test Street');
+  await addrField('Registered office', 'Taluka').fill('Mathura'); await addrField('Registered office', 'District').fill('Mathura');
+  await addrField('Registered office', 'State').selectOption('09'); await addrField('Registered office', 'PIN').fill('281001');
+  await page.screenshot({ path: `${SHOTS}/org-1-add-le.png`, fullPage: true });
+  await panel.getByRole('button', { name: 'Save' }).click();
+  await saved('Legal entity NEWL created');
+  log('NEWL created');
+  const row = page.locator('tr', { has: page.locator('a', { hasText: 'NEWL' }) });
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await field('Legal name').fill('New Entity Limited');
+  await panel.getByRole('button', { name: 'Save' }).click(); await saved('NEWL saved.');
+  await row.getByRole('button', { name: 'Deactivate' }).click(); await saved('NEWL deactivated.');
+  log('NEWL status:', await row.locator('.status').innerText());
+  await row.getByRole('button', { name: 'Delete' }).click();
+  await row.getByRole('button', { name: 'Yes, delete' }).click(); await saved('NEWL deleted.');
+  const xyz = page.locator('tr', { has: page.locator('a', { hasText: 'XYZL' }) }).first();
+  await xyz.getByRole('button', { name: 'Delete' }).click(); await xyz.getByRole('button', { name: 'Yes, delete' }).click();
+  await page.waitForSelector('text=ERP-ORG-027');
+  log('XYZL delete refused: ERP-ORG-027');
 
-  const pe = page.locator('tr', { has: page.locator('a', { hasText: /^01XZPE$/ }) });
-  await pe.getByRole('button', { name: 'Create from catalogue' }).click();
-  await page.waitForSelector('text=3 cost centres created for 01XZPE.');
-  await page.waitForSelector('.card h3:has-text("Cost centres of 01XZPE") + table tbody tr');
-  log('generated for PE; rows shown:', await page.locator('.card h3:has-text("Cost centres of 01XZPE") + table tbody tr').count());
-  await page.screenshot({ path: `${SHOTS}/org-1-structure.png`, fullPage: true });
+  // product group, plant, profit centre, cost centre
+  await tab('Product groups');
+  await page.getByRole('button', { name: 'Add product group' }).click();
+  await field('Letter').fill('F'); await field('Name').fill('FMCG'); await field('Definition').fill('Packaged consumer goods');
+  await panel.getByRole('button', { name: 'Save' }).click(); await saved('F added.');
+  await tab('Plants');
+  await page.getByRole('button', { name: 'Add plant' }).click();
+  await field('Legal entity').selectOption('XYZL'); await field('GSTIN').selectOption('XYZ-KA');
+  await field('Plant code').fill('04XZ'); await field('Function').selectOption('CNF'); await field('Name').fill('Peenya depot');
+  await addrField('Plant address', 'Address line 1').fill('2 Depot Road'); await addrField('Plant address', 'State').selectOption('09');
+  await addrField('Plant address', 'PIN').fill('560058');
+  await panel.getByRole('button', { name: 'Save' }).click();
+  await page.waitForSelector('text=ERP-ORG-020'); log('plant address in wrong state refused: ERP-ORG-020');
+  await addrField('Plant address', 'State').selectOption('29');
+  await panel.getByRole('button', { name: 'Save' }).click(); await saved('Plant 04XZ added.');
+  await tab('Profit centres');
+  await page.getByRole('button', { name: 'Add profit centre' }).click();
+  await field('Plant').selectOption('04XZ'); await field('Segment').selectOption('K'); await field('Product group').selectOption('F');
+  log('code preview:', await field('Code').inputValue());
+  await field('Name').fill('Peenya depot - packaging, FMCG');
+  await panel.getByRole('button', { name: 'Save' }).click(); await saved('Profit centre 04XZKF added.');
+  await page.getByRole('button', { name: 'Add profit centre' }).click();
+  log('plants still without a profit centre offered:', (await field('Plant').locator('option').count()) - 1);
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await tab('Cost centres');
+  await page.getByRole('button', { name: 'Add cost centre' }).click();
+  await field('Profit centre').selectOption('04XZKF'); await field('Department').selectOption('H'); await field('Number').fill('01'); await field('Name').fill('Depot logistics');
+  await panel.getByRole('button', { name: 'Save' }).click(); await saved('Cost centre 04XZKFH01 added.');
+  await tab('Profit centres');
+  const pc = page.locator('tr', { hasText: '04XZKF' });
+  await pc.getByRole('button', { name: 'Delete' }).click(); await pc.getByRole('button', { name: 'Yes, delete' }).click();
+  await page.waitForSelector('text=ERP-ORG-030');
+  log('profit centre in use:', await page.locator('.alert.error, .error').first().innerText().catch(() => 'shown'));
+  await page.screenshot({ path: `${SHOTS}/org-2-pc.png`, fullPage: true });
 
-  await signIn('Asha Maker');
-  await page.goto(`${BASE}/#/org`);
-  await page.waitForSelector('text=Cost centre catalogue');
-  log('maker sees generator buttons:', await page.getByRole('button', { name: 'Create from catalogue' }).count(), '(expected 0)');
-  log('maker sees template form:', await page.locator('form.head-form').count(), '(expected 0)');
+  // read-only for the maker
+  const sw = page.locator('select[aria-label="Switch test user"]');
+  await sw.selectOption(await sw.locator('option', { hasText: 'Asha Maker' }).getAttribute('value'));
+  await page.waitForSelector('.who strong:has-text("Asha Maker")'); await page.waitForSelector('.tabs');
+  log('maker: add buttons', await page.locator('.tab-actions button').count(), '| row actions', await page.locator('.row-actions button').count());
 
   log('page errors:', errors.length ? errors : 'none');
   await browser.close();
