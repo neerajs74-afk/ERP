@@ -29,8 +29,8 @@ SELECT pg_temp.check('Every record type has five actions; delete needs a second 
   AND NOT EXISTS (SELECT 1 FROM md_action_policy WHERE action = 'delete' AND authority <> 'second_person')
   AND NOT EXISTS (SELECT 1 FROM md_action_policy WHERE action = 'create' AND authority <> 'single'), (SELECT count(*) || ' policies' FROM md_action_policy));
 SELECT set_config('app.user_id', :FC, false);
-SELECT pg_temp.expect_error('Only the ERP Controller changes authorities',
-  $$UPDATE erp.md_action_policy SET authority = 'second_person' WHERE record_type = 'plant' AND action = 'edit'$$, 'ERP-MDM-010');
+SELECT pg_temp.expect_error('Authorities are not changed directly (only through a controlled change, 0019)',
+  $$UPDATE erp.md_action_policy SET authority = 'second_person' WHERE record_type = 'plant' AND action = 'edit'$$, 'permission denied');
 SELECT pg_temp.expect_error('One person cannot hold request and approve rights',
   $$INSERT INTO erp.user_le_role SELECT erp.current_tenant(), '30000000-0000-0000-0000-000000000006', le_id, 'erp_controller' FROM erp.legal_entity WHERE code = 'XYZL'$$, 'ERP-');
 

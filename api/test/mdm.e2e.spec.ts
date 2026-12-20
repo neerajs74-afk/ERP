@@ -69,11 +69,26 @@ describe('Master-data governance: requests, record types, validity, history, ret
     expect(p.body.policies.find((x: any) => x.record_type === 'plant' && x.action === 'delete')).toMatchObject({ authority: 'second_person', approve_perm: 'master.approve' });
     expect(p.body.policies.find((x: any) => x.record_type === 'plant' && x.action === 'create')).toMatchObject({ authority: 'single' });
     expect(p.body.canChange).toBe(false);
-    const no = await http().put('/api/v1/mdm/policies/plant/edit').set(as(U.fc)).send({ authority: 'second_person' }).expect(422);
+    const no = await http().put('/api/v1/mdm/policies/plant/delete').set(as(U.fc)).send({ allowed: true, authority: 'single', reason: 'Small group' }).expect(422);
     expect(no.body.code).toBe('ERP-MDM-010');
-    const yes = await http().put('/api/v1/mdm/policies/plant/edit').set(as(U.ctl)).send({ authority: 'second_person' }).expect(200);
-    expect(yes.body).toMatchObject({ record_type: 'plant', action: 'edit', authority: 'second_person' });
-    await http().put('/api/v1/mdm/policies/plant/edit').set(as(U.ctl)).send({ authority: 'single' }).expect(200);
+    // a change is provisional until its follow-up actions are cleared; the old setting stays meanwhile
+    const ch = await http().put('/api/v1/mdm/policies/plant/delete').set(as(U.ctl)).send({ allowed: true, authority: 'single', reason: 'Small group, keep it simple' }).expect(200);
+    expect(ch.body.status).toBe('provisional');
+    const again = await http().put('/api/v1/mdm/policies/plant/delete').set(as(U.ctl)).send({ allowed: false, authority: 'single', reason: 'Stop it' }).expect(422);
+    expect(again.body.code).toBe('ERP-MDM-012');
+    let list = await http().get('/api/v1/mdm/policy-changes').set(as(U.fc)).expect(200);
+    const c0 = list.body.find((x: any) => x.id === ch.body.id);
+    expect(c0.followups.filter((f: any) => f.kind === 'user_review').map((f: any) => f.user_name)).toEqual(['Meera MDM Manager', 'Rohan ERP Controller']);
+    let pol = await http().get('/api/v1/mdm/policies').set(as(U.fc)).expect(200);
+    expect(pol.body.policies.find((x: any) => x.record_type === 'plant' && x.action === 'delete').authority).toBe('second_person');
+    expect(pol.body.provisional).toContainEqual(expect.objectContaining({ record_type: 'plant', action: 'delete', to_authority: 'single' }));
+    for (const f of c0.followups.filter((x: any) => !x.cleared && !x.auto)) {
+      await http().post(`/api/v1/mdm/followups/${f.id}/clear`).set(as(U.ctl)).send({ note: 'Roles confirmed' }).expect(201);
+    }
+    list = await http().get('/api/v1/mdm/policy-changes').set(as(U.fc)).expect(200);
+    expect(list.body.find((x: any) => x.id === ch.body.id).status).toBe('effective');
+    pol = await http().get('/api/v1/mdm/policies').set(as(U.fc)).expect(200);
+    expect(pol.body.policies.find((x: any) => x.record_type === 'plant' && x.action === 'delete').authority).toBe('single');
   });
 
   it('keeps validity dates that roll over, and shows field-level history', async () => {

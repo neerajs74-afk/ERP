@@ -27,7 +27,7 @@ jobs:
           }
           fresh erp_test
           psql -h localhost -U postgres -d erp_test -q -f db/tests/0001_ledger_core_smoke.sql | tee smoke.txt
-          for t in 0003_controls_smoke 0005_org_coding_smoke 0006_periods_matgroup_smoke 0007_material_master_smoke 0008_org_master_smoke 0012_audit_lockdown_smoke 0013_org_gaps_smoke 0014_department_coverage_smoke 0015_cc_catalogue_smoke 0016_structure_smoke 0017_rollback_smoke 0018_governance_smoke; do
+          for t in 0003_controls_smoke 0005_org_coding_smoke 0006_periods_matgroup_smoke 0007_material_master_smoke 0008_org_master_smoke 0012_audit_lockdown_smoke 0013_org_gaps_smoke 0014_department_coverage_smoke 0015_cc_catalogue_smoke 0016_structure_smoke 0017_rollback_smoke 0018_governance_smoke 0019_authority_change_smoke; do
             fresh erp_$t
             psql -h localhost -U postgres -d erp_$t -v ON_ERROR_STOP=1 -q -f db/seed/0001_synthetic_abg.sql > /dev/null
             psql -h localhost -U postgres -d erp_$t -q -f db/tests/$t.sql | tee -a smoke.txt

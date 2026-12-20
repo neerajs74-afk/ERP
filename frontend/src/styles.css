@@ -348,3 +348,8 @@ ul.tree .node-issues { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; mar
 .decide input { width: 170px; }
 tr.same-event td { border-top-color: transparent; }
 .hist-val { max-width: 260px; overflow-wrap: anywhere; }
+.change-card { margin: 10px 0; padding: 12px 14px; }
+.change-card h4 { margin: 0; font-size: 14.5px; }
+.change-card.provisional { border-color: #f5c97a; }
+.change-card.withdrawn { opacity: .75; }
+.change-card .fu-task { flex: 1; }

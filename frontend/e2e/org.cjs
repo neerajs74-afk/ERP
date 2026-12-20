@@ -70,6 +70,22 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: `${SHOTS}/org-1c-governance.png`, fullPage: true });
   await rq.getByRole('button', { name: 'Approve' }).click(); await page.waitForSelector('.alert.ok:has-text("NEWL deleted")');
   log('approved:', await page.locator('.alert.ok').innerText());
+  // authority change: profit-centre edit, single operator -> second person; provisional with follow-ups
+  await page.getByRole('combobox', { name: 'Profit centre edit' }).selectOption('second_person');
+  const pd = page.getByRole('dialog', { name: 'Propose an authority change' });
+  await pd.locator('textarea').fill('Profit centre changes need a checker');
+  await pd.getByRole('button', { name: 'Propose change' }).click(); await page.waitForSelector('.alert.ok:has-text("provisional")');
+  const card = page.locator('.change-card', { hasText: 'Change 1' });
+  const ctext = (await card.innerText()).replace(/\s+/g, ' ');
+  log('change card:', ctext.slice(0, 400));
+  if (!/Impacted users: Arjun Admin, Farhan Controller, Meera MDM Manager/.test(ctext)) { console.error('ASSERT FAILED: impacted users'); process.exit(1); }
+  if (!(await page.locator('td', { hasText: 'Single operator → Second person' }).count())) { console.error('ASSERT FAILED: provisional chip'); process.exit(1); }
+  await card.locator('input[aria-label^="Note for follow-up"]').first().fill('Arjun to raise requests only');
+  await card.getByRole('button', { name: 'Mark done' }).first().click(); await page.waitForSelector('.alert.ok:has-text("Follow-up action cleared")');
+  await page.locator('.change-card', { hasText: 'Change 1' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SHOTS}/org-1d-authority-change.png`, fullPage: true });
+  await page.locator('.change-card', { hasText: 'Change 1' }).getByRole('button', { name: 'Withdraw change' }).click();
+  await page.waitForSelector('.alert.ok:has-text("Change 1 withdrawn")');
   await switchTo('Farhan Controller'); await tab('Legal entities');
   if (await page.locator('tr', { hasText: 'NEWL' }).count()) { console.error('ASSERT FAILED: NEWL still listed'); process.exit(1); }
 

@@ -16,7 +16,8 @@ const RequestIn = z.object({
   reason: z.string().trim().min(5, 'give a reason (at least 5 characters)').max(400),
 });
 const PolicyIn = z.object({
-  allowed: z.boolean().optional(), authority: z.enum(['single', 'second_person']).optional(), note: z.string().max(300).optional().nullable(),
+  allowed: z.boolean(), authority: z.enum(['single', 'second_person']),
+  reason: z.string().trim().min(5, 'give a reason for the change (at least 5 characters)').max(400),
 });
 
 @Controller('mdm')
@@ -78,20 +79,57 @@ export class MdmController {
            FROM md_action_policy p JOIN md_record_type t ON t.code = p.record_type
            JOIN permission pp ON pp.code = p.perm LEFT JOIN permission ap ON ap.code = p.approve_perm
           ORDER BY t.sort_order, array_position(ARRAY['create','edit','deactivate','activate','delete'], p.action)`)).rows,
+      provisional: (await c.query(`SELECT record_type, action, change_no::int AS no, to_allowed, to_authority FROM md_policy_change WHERE status = 'provisional'`)).rows,
       canChange: (await c.query(`SELECT user_can_any_le(current_app_user(), 'master.approve') AS ok`)).rows[0].ok,
     }));
   }
 
+  /**
+   * Propose a change to a record type's authority. It is provisional (the old setting stays in force) until its follow-up
+   * actions are cleared: impacted users reviewed, roles split or merged, open requests finished.
+   */
   @Put('policies/:recordType/:action')
   setPolicy(@Ctx() ctx: RequestContext, @Param('recordType') recordType: string, @Param('action') action: string, @Body() body: unknown) {
     const p = PolicyIn.parse(body);
     return this.db.withContext(ctx, async (c) => (await c.query(
-      `UPDATE md_action_policy SET allowed = coalesce($3, allowed), authority = coalesce($4, authority),
-              perm = CASE coalesce($4, authority) WHEN 'second_person' THEN 'master.request' ELSE 'master.manage' END,
-              approve_perm = CASE coalesce($4, authority) WHEN 'second_person' THEN 'master.approve' END,
-              note = coalesce($5, note)
-        WHERE record_type = $1 AND action = $2 RETURNING record_type, action, allowed, authority`,
-      [recordType, action, p.allowed ?? null, p.authority ?? null, p.note ?? null])).rows[0]);
+      `SELECT change_id AS id, change_no::int AS no, status FROM propose_policy_change($1, $2, $3, $4, $5)`,
+      [recordType, action, p.allowed, p.authority, p.reason])).rows[0]);
+  }
+
+  /** Authority changes with their follow-up actions (provisional first). */
+  @Get('policy-changes')
+  policyChanges(@Ctx() ctx: RequestContext) {
+    return this.db.withContext(ctx, async (c) => {
+      await c.query('SELECT refresh_policy_changes()');      // conditions may have been met since (roles given, requests decided)
+      const changes = (await c.query(
+        `SELECT pc.change_id AS id, pc.change_no::int AS no, pc.record_type, t.name AS record_type_name, pc.action,
+                pc.from_allowed, pc.from_authority, pc.to_allowed, pc.to_authority, pc.reason, pc.status,
+                pc.requested_at, ru.display_name AS requested_by, pc.closed_at, cu.display_name AS closed_by
+           FROM md_policy_change pc JOIN md_record_type t ON t.code = pc.record_type
+           LEFT JOIN app_user ru ON ru.user_id = pc.requested_by LEFT JOIN app_user cu ON cu.user_id = pc.closed_by
+          ORDER BY (pc.status = 'provisional') DESC, pc.change_no DESC LIMIT 100`)).rows;
+      const followups = (await c.query(
+        `SELECT f.followup_id AS id, f.change_id, f.seq, f.kind, e.code AS le, u.display_name AS user_name, f.task, f.auto, f.cleared,
+                f.cleared_at, cu.display_name AS cleared_by, f.note
+           FROM md_followup f LEFT JOIN legal_entity e ON e.le_id = f.le_id LEFT JOIN app_user u ON u.user_id = f.user_id
+           LEFT JOIN app_user cu ON cu.user_id = f.cleared_by
+          WHERE f.change_id = ANY ($1::uuid[]) ORDER BY f.seq`, [changes.map((x: any) => x.id)])).rows;
+      return changes.map((x: any) => ({ ...x, followups: followups.filter((f: any) => f.change_id === x.id) }));
+    });
+  }
+
+  @Post('followups/:id/clear')
+  clearFollowup(@Ctx() ctx: RequestContext, @Param('id') id: string, @Body() body: unknown) {
+    const { note } = NoteIn.parse(body ?? {});
+    return this.db.withContext(ctx, async (c) =>
+      (await c.query(`SELECT change_no::int AS no, status FROM clear_followup($1, $2)`, [id, note ?? ''])).rows[0]);
+  }
+
+  @Post('policy-changes/:id/withdraw')
+  withdraw(@Ctx() ctx: RequestContext, @Param('id') id: string, @Body() body: unknown) {
+    const { note } = NoteIn.parse(body ?? {});
+    return this.db.withContext(ctx, async (c) =>
+      (await c.query(`SELECT change_no::int AS no, status FROM withdraw_policy_change($1, $2)`, [id, note ?? null])).rows[0]);
   }
 
   /** Change history of one master record. */

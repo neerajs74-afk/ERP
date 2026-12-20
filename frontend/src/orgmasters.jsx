@@ -171,8 +171,8 @@ export function OrgMasters({ ctx }) {
   const L = (t) => ({ st: lists[t] || {}, set: (patch) => setLists((x) => ({ ...x, [t]: { ...(x[t] || {}), ...patch } })) })
   const canEdit = ctx.can('master.manage')
 
-  const load = () => Promise.all([api('/org/details'), api('/org/cc-catalogue'), api('/org/gaps'), api('/mdm/requests'), api('/mdm/policies'), api('/mdm/retention')])
-    .then(([x, c, g, rq, pol, ret]) => { setD(x); setCat(c); setGaps(g); setGov({ requests: rq, policies: pol, retention: ret }) }).catch(setError)
+  const load = () => Promise.all([api('/org/details'), api('/org/cc-catalogue'), api('/org/gaps'), api('/mdm/requests'), api('/mdm/policies'), api('/mdm/retention'), api('/mdm/policy-changes')])
+    .then(([x, c, g, rq, pol, ret, chg]) => { setD(x); setCat(c); setGaps(g); setGov({ requests: rq, policies: pol, retention: ret, changes: chg }) }).catch(setError)
   useEffect(() => { load(); api('/org/states').then(setStates).catch(setError) }, [])
   let pending = null
   const setPendingNote = (t) => { pending = t }
@@ -820,7 +820,8 @@ export function OrgMasters({ ctx }) {
     <section>
       <div className="page-head"><h1>Organisation structure <small>OX18</small></h1></div>
       <div className="tabs" role="tablist">
-        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setEdit(null); setConfirm(null); setHist(null); setNote(null); setError(null) }}>{l}{k === 'gaps' && errors.length > 0 && <span className="badge bad" aria-label={`${errors.length} gaps`}>{errors.length}</span>}{k === 'gaps' && !errors.length && warnings.length > 0 && <span className="badge warn-badge" aria-label={`${warnings.length} warnings`}>{warnings.length}</span>}{k === 'gov' && gov.requests.some((r) => r.status === 'pending') && <span className="badge warn-badge" aria-label="requests waiting">{gov.requests.filter((r) => r.status === 'pending').length}</span>}</button>)}
+        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setEdit(null); setConfirm(null); setHist(null); setNote(null); setError(null) }}>{l}{k === 'gaps' && errors.length > 0 && <span className="badge bad" aria-label={`${errors.length} gaps`}>{errors.length}</span>}{k === 'gaps' && !errors.length && warnings.length > 0 && <span className="badge warn-badge" aria-label={`${warnings.length} warnings`}>{warnings.length}</span>}{k === 'gov' && (() => { const n = gov.requests.filter((r) => r.status === 'pending').length + gov.changes.filter((c) => c.status === 'provisional').length
+  return n > 0 && <span className="badge warn-badge" aria-label={`${n} waiting`}>{n}</span> })()}</button>)}
       </div>
       <p className="muted small tab-help">{TAB_HELP[tab]}</p>
       <ErrorBox error={error} />
