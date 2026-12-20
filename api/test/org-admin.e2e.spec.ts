@@ -89,7 +89,7 @@ describe('Organisation masters: add, change, activate, delete', () => {
     const both = await http().post('/api/v1/org/plants').set(as(U.fc))
       .send({ number: '05', le: 'XYZL', businessPlace: 'XYZ-MH', name: 'TRD-Mumbai', function: 'TRD', segment: 'T', productGroup: 'A', address: addr('27', '400001') }).expect(201);
     expect(both.body).toEqual({ code: '05XZ', profitCentre: '05XZTA' });
-    const half = await http().put('/api/v1/org/plants/05XZ').set(as(U.fc)).send({ name: 'TRD-Mumbai', segment: 'P' }).expect(422);
+    const half = await http().put('/api/v1/org/plants/05XZ').set(as(U.fc)).send({ name: 'TRD-Mumbai', function: 'TRD', segment: 'P' }).expect(422);
     expect(half.body.code).toBe('ERP-ORG-032');
     const moved = await http().put('/api/v1/org/plants/05XZ').set(as(U.fc)).send({ name: 'TRD-Mumbai', function: 'TRD', segment: 'P', productGroup: 'A' }).expect(200);
     expect(moved.body.profitCentre).toBe('05XZPA');
@@ -97,19 +97,26 @@ describe('Organisation masters: add, change, activate, delete', () => {
     await http().delete('/api/v1/org/plants/05XZ').set(as(U.fc)).expect(200);
   });
 
-  it('adds a segment and product group, and one profit centre per plant', async () => {
+  it('adds a segment and product group, and several profit centres per plant with one primary', async () => {
     await http().post('/api/v1/org/segments/unit').set(as(U.fc)).send({ code: 'C', name: 'C&F', description: 'Carrying and forwarding of finished goods' }).expect(201);
     await http().post('/api/v1/org/segments/product').set(as(U.fc)).send({ code: 'F', name: 'FMCG', description: 'Packaged consumer goods' }).expect(201);
     const pc = await http().post('/api/v1/org/profit-centres').set(as(U.fc))
       .send({ plant: '04XZ', segment: 'C', productGroup: 'E', name: 'Mumbai depot - C&F, edible oil' }).expect(201);
     expect(pc.body.code).toBe('04XZCE');
-    const second = await http().post('/api/v1/org/profit-centres').set(as(U.fc))
-      .send({ plant: '04XZ', segment: 'C', productGroup: 'F', name: 'second' }).expect(422);
-    expect(second.body.code).toBe('ERP-DB-23505');
-    const ch = await http().put('/api/v1/org/profit-centres/04XZCE').set(as(U.fc))
-      .send({ segment: 'C', productGroup: 'F', name: 'Mumbai depot - C&F, FMCG' }).expect(200);
-    expect(ch.body.code).toBe('04XZCF');
-    await http().post('/api/v1/org/cost-centres').set(as(U.fc)).send({ profitCentre: '04XZCF', department: 'H', num: '01', name: 'Depot logistics' }).expect(201);
+    // a second line of business at the same plant
+    await http().post('/api/v1/org/profit-centres').set(as(U.fc))
+      .send({ plant: '04XZ', segment: 'C', productGroup: 'F', name: 'Mumbai depot - C&F, FMCG' }).expect(201);
+    const twice = await http().post('/api/v1/org/profit-centres').set(as(U.fc))
+      .send({ plant: '04XZ', segment: 'C', productGroup: 'F', name: 'again' }).expect(422);
+    expect(twice.body.code).toBe('ERP-DB-23505');
+    let d = await http().get('/api/v1/org/details').set(as(U.maker)).expect(200);
+    expect(d.body.plants.find((p: any) => p.code === '04XZ')).toMatchObject({ profit_centre: '04XZCE', profit_centres: ['04XZCE', '04XZCF'] });
+    await http().post('/api/v1/org/profit-centres/04XZCF/primary').set(as(U.fc)).expect(201);
+    d = await http().get('/api/v1/org/details').set(as(U.maker)).expect(200);
+    expect(d.body.plants.find((p: any) => p.code === '04XZ').profit_centre).toBe('04XZCF');
+    expect(d.body.profitCentres.filter((p: any) => p.plant === '04XZ').map((p: any) => [p.code, p.is_primary])).toEqual([['04XZCE', false], ['04XZCF', true]]);
+    await http().delete('/api/v1/org/profit-centres/04XZCE').set(as(U.fc)).expect(200);
+    await http().post('/api/v1/org/cost-centres').set(as(U.fc)).send({ profitCentre: '04XZCF', entries: ['H01'] }).expect(201);
     const busy = await http().put('/api/v1/org/profit-centres/04XZCF').set(as(U.fc))
       .send({ segment: 'C', productGroup: 'E', name: 'back' }).expect(422);
     expect(busy.body.code).toBe('ERP-ORG-025');

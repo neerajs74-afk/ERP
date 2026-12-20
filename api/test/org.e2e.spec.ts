@@ -54,9 +54,9 @@ describe('Organisation structure and cost centre catalogue', () => {
   it('suggests cost centres from the plant function and departments, and creates a chosen subset', async () => {
     const sug = await http().get('/api/v1/org/plants/01XZ/cost-centre-suggestions').set(as(U.maker)).expect(200);
     expect(sug.body).toMatchObject({ function: 'COF', profitCentre: '01XZPE', departments: ['A', 'B', 'H'] });
-    expect(sug.body.suggestions.map((x: any) => x.template)).toEqual(['A01', 'A02', 'B01', 'B02', 'B04', 'H01', 'H02']);
+    expect(sug.body.suggestions.map((x: any) => x.template)).toEqual(['A01', 'A02', 'B01', 'B02', 'B04', 'B05', 'H01', 'H02']);   // B05: only at 01XZ
     expect(sug.body.suggestions.find((x: any) => x.template === 'B01')).toMatchObject({ code: '01XZPEB01', already: true });
-    expect(sug.body.suggestions.filter((x: any) => x.already).map((x: any) => x.template)).toEqual(['A01', 'B01', 'H01']);   // seed
+    expect(sug.body.suggestions.filter((x: any) => x.already).map((x: any) => x.template)).toEqual(['A01', 'B01', 'B05', 'H01']);   // seed
     expect(sug.body.suggestions.find((x: any) => x.template === 'B02').description).toMatch(/Testing of seed/);
     const bad = await http().post('/api/v1/org/profit-centres/01XZPE/cost-centres/generate').set(as(U.fc)).send({ templates: ['K01'] }).expect(422);
     expect(bad.body.code).toBe('ERP-ORG-033');
@@ -65,7 +65,7 @@ describe('Organisation structure and cost centre catalogue', () => {
     const rest = await http().post('/api/v1/org/profit-centres/01XZPE/cost-centres/generate').set(as(U.fc)).send({}).expect(201);
     expect(rest.body.created).toBe(2);   // A02 B04 (the seed has A01 B01 H01)
     const cc = await http().get('/api/v1/org/cost-centres?pc=01XZPE').set(as(U.maker)).expect(200);
-    expect(cc.body.map((c: any) => c.code)).toEqual(['01XZPEA01', '01XZPEA02', '01XZPEB01', '01XZPEB02', '01XZPEB04', '01XZPEH01', '01XZPEH02']);
+    expect(cc.body.map((c: any) => c.code)).toEqual(['01XZPEA01', '01XZPEA02', '01XZPEB01', '01XZPEB02', '01XZPEB04', '01XZPEB05', '01XZPEH01', '01XZPEH02']);
     const d = await http().get('/api/v1/org/details').set(as(U.maker)).expect(200);
     expect(d.body.costCentres.find((c: any) => c.code === '01XZPEB02').description).toMatch(/Testing of seed/);
     const again = await http().post('/api/v1/org/profit-centres/01XZPE/cost-centres/generate').set(as(U.fc)).expect(201);
@@ -78,5 +78,22 @@ describe('Organisation structure and cost centre catalogue', () => {
     const denied = await http().post('/api/v1/org/profit-centres/01XZPE/cost-centres/generate').set(as(U.maker)).expect(422);
     expect(denied.body.code).toBe('ERP-ORG-015');
     await http().post('/api/v1/org/profit-centres/NOPE/cost-centres/generate').set(as(U.fc)).expect(404);
+  });
+
+  it('keeps plant-specific catalogue entries to their plants', async () => {
+    const cat = await http().get('/api/v1/org/cc-catalogue').set(as(U.maker)).expect(200);
+    expect(cat.body.templates.find((t: any) => t.letter === 'B' && t.num === '05').plants).toEqual(['01XZ']);
+    await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc))
+      .send({ letter: 'B', num: '06', name: 'Refinery line 2', description: 'Second refining line', plants: ['02XZ'] }).expect(201);
+    const elsewhere = await http().post('/api/v1/org/cost-centres').set(as(U.fc)).send({ profitCentre: '01XZPE', entries: ['B06'] }).expect(422);
+    expect(elsewhere.body.code).toBe('ERP-ORG-044');
+    await http().post('/api/v1/org/cost-centres').set(as(U.fc)).send({ profitCentre: '02XZKE', entries: ['B06'] }).expect(201);
+    const strand = await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc))
+      .send({ letter: 'B', num: '06', name: 'Refinery line 2', description: 'Second refining line', plants: ['01XZ'] }).expect(422);
+    expect(strand.body.code).toBe('ERP-ORG-045');
+    await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc))
+      .send({ letter: 'B', num: '06', name: 'Refinery line 2', description: 'Second refining line', plants: [] }).expect(201);   // every plant again
+    const after = await http().get('/api/v1/org/cc-catalogue').set(as(U.maker)).expect(200);
+    expect(after.body.templates.find((t: any) => t.letter === 'B' && t.num === '06').plants).toEqual([]);
   });
 });

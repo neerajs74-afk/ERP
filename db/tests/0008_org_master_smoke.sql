@@ -55,12 +55,12 @@ SELECT pg_temp.expect_error('Plant address must be in its GSTIN state',
 SELECT pg_temp.check('Segments and product groups carry a definition',
   (SELECT count(*) FROM segment WHERE description IS NOT NULL) = 7, '7 defined');
 
--- ---------------------------------------------------------------- one profit centre per plant
-SELECT pg_temp.expect_error('A plant adopts only one profit centre',
+-- ---------------------------------------------------------------- one profit centre per line of business at a plant (0016)
+SELECT pg_temp.expect_error('A plant has one profit centre per segment and product group',
   $q$INSERT INTO erp.profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name)
-     VALUES (erp.current_tenant(), 'd0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000012', 'c1000000-0000-0000-0000-000000000001', '01XZPA', 'x')$q$, 'pc_one_per_plant');
-SELECT pg_temp.check('Every plant has at most one profit centre',
-  (SELECT max(n) FROM (SELECT count(*) n FROM profit_centre GROUP BY plant_id) x) = 1, 'one each');
+     SELECT erp.current_tenant(), segment_id, product_segment_id, plant_id, '01XZPE', 'x' FROM erp.profit_centre WHERE code = '01XZPE'$q$, 'duplicate key');
+SELECT pg_temp.check('Every plant has exactly one primary profit centre',
+  (SELECT bool_and(n = 1) FROM (SELECT count(*) FILTER (WHERE is_primary) n FROM profit_centre GROUP BY plant_id) x), 'one primary each');
 
 -- ---------------------------------------------------------------- activate / deactivate
 INSERT INTO plant (plant_id, tenant_id, le_id, bplace_id, code, name, function) VALUES ('c1000000-0000-0000-0000-000000000009', current_tenant(), :XZ, :UP, '09XZ', 'Spare depot', 'CNF');

@@ -22,7 +22,7 @@ const TAB_HELP = {
   plant: 'A plant is a physical site under one GSTIN: factory, depot, trading desk or head office. Code = two digits + LE short code.',
   seg: 'Segments state the types of business of this group (production, packaging, trading, admin ...). One capital letter each.',
   pg: 'Product groups state the product lines of business (edible oil, agri commodity ...), as set by the implementation in-charge.',
-  pc: 'A profit centre is the segment and product group a plant has adopted. Each plant adopts exactly one; its code = plant + segment + product group.',
+  pc: 'A profit centre is a line of business at a plant: plant + segment + product group (that is its code). A plant can run several; one of them is its primary profit centre.',
   cc: 'A cost centre is a catalogue entry (department letter + two digits, with its name and definition) allocated to a profit centre: code = profit centre + entry. Allocate them here or from a plant; change names in the catalogue.',
   dept: 'The group keeps one list of departments (functional areas, one letter each; the cost centre\'s two digits are the departments or cost centres within it) and decides which legal entities may use each.',
   cat: 'The master list of cost centres: for each department letter, its own numbered entries with a name and definition. Cost centres are allocated from these entries; a change here updates every allocation.',
@@ -241,12 +241,12 @@ export function OrgMasters({ ctx }) {
     }
     if (kind === 'tpl') {
       const unitSegments = (F.unitSegments || '').trim() ? F.unitSegments.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : null
-      return run(() => api('/org/cc-catalogue/templates', { method: 'POST', body: { letter: F.letter, num: F.num, name: F.name, description: blankToNull(F.description), unitSegments, plantFunctions: F.plantFunctions?.length ? F.plantFunctions : null, active: F.active ?? true } }), `Template ${F.letter}${F.num} saved.`)
+      return run(() => api('/org/cc-catalogue/templates', { method: 'POST', body: { letter: F.letter, num: F.num, name: F.name, description: blankToNull(F.description), unitSegments, plantFunctions: F.plantFunctions?.length ? F.plantFunctions : null, active: F.active ?? true, plants: F.plants || [] } }), `Catalogue entry ${F.letter}${F.num} saved.`)
     }
   }
-  const openSuggestions = (plant) => {
+  const openSuggestions = (plant, pc) => {
     setError(null); setNote(null)
-    api(`/org/plants/${plant}/cost-centre-suggestions`).then((r) => setEdit({ kind: 'sug', mode: 'edit', key: plant, data: r,
+    api(`/org/plants/${plant}/cost-centre-suggestions${pc ? `?pc=${encodeURIComponent(pc)}` : ''}`).then((r) => setEdit({ kind: 'sug', mode: 'edit', key: plant, data: r,
       form: { pick: r.suggestions.filter((x) => !x.already).map((x) => x.template) } })).catch(setError)
   }
   const generate = (pc) => run(async () => {
@@ -259,7 +259,7 @@ export function OrgMasters({ ctx }) {
     const isAdd = edit.mode === 'add'
     const titles = { group: 'Group details', le: isAdd ? 'New legal entity' : `Legal entity ${edit.key}`, bp: isAdd ? 'New GSTIN' : `GSTIN ${edit.key}`,
       plant: isAdd ? 'New plant' : `Plant ${edit.key}`, seg: isAdd ? 'New segment' : `Segment ${edit.key}`, pg: isAdd ? 'New product group' : `Product group ${edit.key}`,
-      dept: isAdd ? 'New department' : `Department ${edit.key}`, pc: isAdd ? 'New profit centre' : `Profit centre ${edit.key}`, cc: 'Allocate cost centres from the catalogue', sug: `Suggested cost centres for plant ${edit.key}`, tpl: isAdd ? 'New catalogue template' : `Catalogue template ${edit.key}` }
+      dept: isAdd ? 'New department' : `Department ${edit.key}`, pc: isAdd ? 'New profit centre' : `Profit centre ${edit.key}`, cc: 'Allocate cost centres from the catalogue', sug: `Suggested cost centres for plant ${edit.key}`, tpl: isAdd ? 'New catalogue entry' : `Catalogue entry ${edit.key}` }
     const shortOf = (le) => d.legalEntities.find((e) => e.code === le)?.short_code || ''
     return (
       <Panel title={titles[edit.kind]} onCancel={() => setEdit(null)} onSave={save} busy={busy || ((edit.kind === 'sug' || edit.kind === 'cc') && !F.pick?.length)}
@@ -321,7 +321,7 @@ export function OrgMasters({ ctx }) {
           const toggleDept = (l, on) => setF({ deptTouched: true, departments: on ? [...(F.departments || []), l].sort() : (F.departments || []).filter((x) => x !== l) })
           const setAddr = (a) => setF({ address: a, ...(F.nameTouched ? {} : { name: autoPlantName(F.function, a.city) }) })
           const pcCode = F.segment && F.productGroup ? `${isAdd ? `${F.number || '··'}${short || '··'}` : edit.key}${F.segment}${F.productGroup}` : null
-          const curPc = !isAdd && d.profitCentres.find((p) => p.plant === edit.key)
+          const curPc = !isAdd && d.profitCentres.find((p) => p.plant === edit.key && p.is_primary)
           return (<>
             <div className="form-grid">
               <Field label="Legal entity"><select disabled={!isAdd} value={F.le} onChange={(e) => setF({ le: e.target.value, businessPlace: '' })}><option value="">Choose…</option>{d.legalEntities.filter((e) => e.active).map((e) => <option key={e.code} value={e.code}>{e.code} · {e.name}</option>)}</select></Field>
@@ -332,7 +332,7 @@ export function OrgMasters({ ctx }) {
                       <span className="mono suffix">{short || '··'}</span></div>
                     <small className="muted">two digits; the short code of {F.le || 'the legal entity'} is added → <b className="mono">{(F.number || '··') + (short || '··')}</b></small></label>
                 : <Field label="Plant code"><input className="mono" disabled value={edit.key} /></Field>}
-              <Field label="Function"><select value={F.function} onChange={(e) => setFn(e.target.value)}><option value="">-</option>{Object.entries(PLANT_FUNCTIONS).map(([k, v]) => <option key={k} value={k}>{k} · {v}</option>)}</select></Field>
+              <Field label="Function (required)"><select value={F.function} onChange={(e) => setFn(e.target.value)}><option value="">Choose…</option>{Object.entries(PLANT_FUNCTIONS).map(([k, v]) => <option key={k} value={k}>{k} · {v}</option>)}</select></Field>
               <label className="field wide"><span>Name</span>
                 <input value={F.name} onChange={(e) => setF({ name: e.target.value, nameTouched: true })} />
                 <small className="muted">{F.nameTouched ? <>typed by hand · <button type="button" className="link small" onClick={() => setF({ nameTouched: false, name: autoPlantName(F.function, F.address?.city) })}>use function-city</button></> : 'built from function and city'}</small></label>
@@ -348,7 +348,9 @@ export function OrgMasters({ ctx }) {
                 {!F.le && <span className="muted small">choose the legal entity first</span>}</div>
             </fieldset>
             <fieldset className="addr">
-              <legend>Profit centre this plant adopts</legend>
+              <legend>Primary profit centre (the plant's main line of business)</legend>
+              <p className="muted small">A plant can run several lines of business: add the others as profit centres on the Profit centres tab. The primary one carries plant-wide items.
+                {edit.mode === 'edit' && (d.plants.find((p) => p.code === edit.key)?.profit_centres?.length > 1) && <> This plant has: <span className="mono">{d.plants.find((p) => p.code === edit.key).profit_centres.join(', ')}</span>.</>}</p>
               <div className="form-grid">
                 <Field label="Segment (type of business)"><select {...inp('segment')}><option value="">Choose…</option>{units.filter((x) => x.active || x.code === F.segment).map((x) => <option key={x.code} value={x.code}>{x.code} · {x.name}</option>)}</select></Field>
                 <Field label="Product group (product line)"><select {...inp('productGroup')}><option value="">Choose…</option>{products.filter((x) => x.active || x.code === F.productGroup).map((x) => <option key={x.code} value={x.code}>{x.code} · {x.name}</option>)}</select></Field>
@@ -390,7 +392,7 @@ export function OrgMasters({ ctx }) {
               <Field label="Department" hint={pc ? `departments the group gave ${pc.le}` : 'choose the profit centre first'}>
                 <select disabled={!pc} value={F.department || ''} onChange={(e) => setF({ department: e.target.value, pick: [] })}>
                   <option value="">Choose…</option>
-                  {deptsForLe.map((x) => { const n = cat.templates.filter((t) => t.letter === x.letter && t.active).length
+                  {deptsForLe.map((x) => { const n = cat.templates.filter((t) => t.letter === x.letter && t.active && (!t.plants?.length || t.plants.includes(pc?.plant))).length
                     return <option key={x.letter} value={x.letter}>{x.letter} · {x.name} ({n} {n === 1 ? 'entry' : 'entries'})</option> })}
                 </select></Field>
             </div>
@@ -402,13 +404,17 @@ export function OrgMasters({ ctx }) {
                     <thead><tr><th></th><th>Entry</th><th>Name and definition</th><th>Cost centre code</th><th></th></tr></thead>
                     <tbody>{entries.map((t) => {
                       const e = t.letter + t.num; const isTaken = taken.has(e)
+                      const otherPlant = t.plants?.length > 0 && !t.plants.includes(pc.plant)
                       return (
-                        <tr key={e} className={isTaken || !t.active ? 'tint' : ''}>
-                          <td><input type="checkbox" aria-label={`Allocate ${e}`} disabled={isTaken || !t.active} checked={isTaken || pick.includes(e)} onChange={() => togglePick(e)} /></td>
+                        <tr key={e} className={isTaken || !t.active || otherPlant ? 'tint' : ''}>
+                          <td><input type="checkbox" aria-label={`Allocate ${e}`} disabled={isTaken || !t.active || otherPlant} checked={isTaken || pick.includes(e)} onChange={() => togglePick(e)} /></td>
                           <td className="mono"><b>{e}</b></td>
                           <td>{t.name}{t.description ? <div className="muted small">{t.description}</div> : <div className="small"><SevText sev="warning" tip="Add a definition in the catalogue">definition missing</SevText></div>}</td>
                           <td className="mono">{pc.code}{e}</td>
-                          <td className="small">{isTaken ? <SevText sev="ok" tip={`${pc.code}${e} already exists`}>allocated</SevText> : !t.active ? <span className="muted">inactive entry</span> : ''}</td>
+                          <td className="small">{isTaken ? <SevText sev="ok" tip={`${pc.code}${e} already exists`}>allocated</SevText>
+                            : otherPlant ? <SevText sev="info" tip={`This entry is only for plant ${t.plants.join(', ')}`}>only for {t.plants.join(', ')}</SevText>
+                            : !t.active ? <span className="muted">inactive entry</span>
+                            : t.plants?.length ? <span className="chip plant-chip" title="Plant-specific entry">{t.plants.join(', ')} only</span> : ''}</td>
                         </tr>)
                     })}</tbody>
                   </table>)}
@@ -424,6 +430,9 @@ export function OrgMasters({ ctx }) {
         {edit.kind === 'sug' && (() => {
           const r = edit.data
           return (<>
+            {r.profitCentres?.length > 1 && <div className="form-grid"><Field label="Profit centre at this plant">
+              <select value={r.profitCentre} onChange={(e) => openSuggestions(r.plant, e.target.value)}>
+                {r.profitCentres.map((x) => <option key={x.code} value={x.code}>{x.code}{x.is_primary ? ' (primary)' : ''}</option>)}</select></Field></div>}
             <p className="muted small">Plant {r.plant} ({r.function} · {PLANT_FUNCTIONS[r.function]}), profit centre <span className="mono">{r.profitCentre}</span>, departments {r.departments.join(', ') || 'none'}.
               These catalogue templates suit its function and departments. Tick the ones to create.</p>
             {!r.suggestions.length ? <p className="empty">No suggestions: give the plant its departments, or add catalogue templates for {r.function}.</p> : (
@@ -450,6 +459,10 @@ export function OrgMasters({ ctx }) {
                 <label key={k} className="check-item" title={v}><input type="checkbox" checked={(F.plantFunctions || []).includes(k)}
                   onChange={(e) => setF({ plantFunctions: e.target.checked ? [...(F.plantFunctions || []), k] : (F.plantFunctions || []).filter((x) => x !== k) })} /> {k} <span className="muted small">{v}</span></label>))}</div></div>
             <Field label="Segments (letters, comma separated; empty = all)" wide><input {...inp('unitSegments', { upper: true })} /></Field>
+            <div className="field wide"><span>Only for these plants (none ticked = every plant). Use it for a cost centre that exists at one plant only, such as a particular production line.</span>
+              <div className="checks">{d.plants.map((p) => (
+                <label key={p.code} className="check-item" title={p.name}><input type="checkbox" aria-label={`Only for plant ${p.code}`} checked={(F.plants || []).includes(p.code)}
+                  onChange={(e) => setF({ plants: e.target.checked ? [...(F.plants || []), p.code] : (F.plants || []).filter((x) => x !== p.code) })} /> <span className="mono">{p.code}</span> <span className="muted small">{p.name}</span></label>))}</div></div>
           </div>)}
       </Panel>)
   })()
@@ -472,7 +485,8 @@ export function OrgMasters({ ctx }) {
             const cov = g.object === 'profit_centre' && gaps.coverage.find((c) => c.profit_centre === g.code)
             return (<span key={g.object + g.code + i} className="gap-item">
               <SevIcon sev="error" size={15} tip={g.fix} align="left" /><span className="mono">{g.code}</span> {g.issue}.
-              {cov && canEdit && <button className="link small" onClick={() => openSuggestions(cov.plant)}>Suggest cost centres</button>}
+              {cov && canEdit && <button className="link small" onClick={() => openSuggestions(cov.plant, cov.profit_centre)}>Suggest cost centres</button>}
+              {g.object === 'plant' && canEdit && d.plants.find((p) => p.code === g.code)?.profit_centre && /^Department/.test(g.issue) && <button className="link small" onClick={() => openSuggestions(g.code)}>Suggest cost centres</button>}
             </span>)
           })}
           {warn.length > 0 && <span className="gap-item"><SevIcon sev="warning" size={15} tip={warn.map((g) => `${g.code}: ${g.issue}`).join(' · ')} align="left" />
@@ -561,7 +575,8 @@ export function OrgMasters({ ctx }) {
           <tr key={p.code} className={!p.active ? 'tint' : ''}>
             <td className="mono">{p.code}</td><td>{p.name}</td><td>{p.le}</td><td>{p.business_place}</td>
             <td>{p.function ? <>{p.function} <span className="muted small">{PLANT_FUNCTIONS[p.function]}</span></> : '-'}</td>
-            <td className="mono">{p.profit_centre || (p.active ? <SevText sev="error" tip="An active plant needs a profit centre: choose its segment and product group">none yet</SevText> : <span className="muted small">none</span>)}</td>
+            <td className="mono">{p.profit_centre ? <>{p.profit_centres.map((c) => <span key={c} className={`chip ${c === p.profit_centre ? 'primary-chip' : ''}`} title={c === p.profit_centre ? 'Primary profit centre' : 'Further line of business'}>{c}{c === p.profit_centre ? ' ★' : ''}</span>)}</>
+              : (p.active ? <SevText sev="error" tip="An active plant needs a profit centre: choose its segment and product group">none yet</SevText> : <span className="muted small">none</span>)}</td>
             <td>{p.departments?.length ? p.departments.map((l) => <span key={l} className="chip" title={cat.departments.find((x) => x.letter === l)?.name}>{l}</span>) : <SevText sev="warning" tip="No departments chosen, so no cost centres are suggested for this plant">none</SevText>}</td>
             <td className="small">{fmtAddr(p.address) || <span className="muted">-</span>}</td><td><Status active={p.active} /></td>
             <td><RowActions canEdit={canEdit} active={p.active}
@@ -593,10 +608,12 @@ export function OrgMasters({ ctx }) {
       {(() => { const { st, set } = L('pc'); const rows = applyList(d.profitCentres, st, { ...PC_COLS, __gap: (p) => gaps.coverage.some((c) => c.profit_centre === p.code && (c.status === 'none' || c.status === 'only_inactive' || c.departments_gap.length > 0)) }, (p) => [p.code, p.name, p.plant, p.segment, p.product_group, p.le, units.find((x) => x.code === p.segment)?.name, products.find((x) => x.code === p.product_group)?.name].join(' ')); return (<>
       <ListBar st={st} set={set} total={d.profitCentres.length} shown={rows.length} placeholder="Search code, plant, segment, product group" gaps="With gaps" />
       <table className="grid">
-        <thead><tr><SortTh st={st} set={set} k="code">Profit centre</SortTh><SortTh st={st} set={set} k="plant">Plant</SortTh><SortTh st={st} set={set} k="seg">Segment</SortTh><SortTh st={st} set={set} k="pg">Product group</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="ccs" className="num">Cost centres</SortTh><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
-        <tbody>{!rows.length && <Empty cols={8} filtered />}{rows.map((p) => (
+        <thead><tr><SortTh st={st} set={set} k="code">Profit centre</SortTh><SortTh st={st} set={set} k="plant">Plant</SortTh><th title="One per plant: carries plant-wide items">Primary</th><SortTh st={st} set={set} k="seg">Segment</SortTh><SortTh st={st} set={set} k="pg">Product group</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="ccs" className="num">Cost centres</SortTh><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
+        <tbody>{!rows.length && <Empty cols={9} filtered />}{rows.map((p) => (
           <tr key={p.code} className={!p.active ? 'tint' : ''}>
             <td><span className="mono"><b>{p.code}</b></span> <span className="muted small">{p.name}</span></td><td className="mono">{p.plant}</td>
+            <td>{p.is_primary ? <SevText sev="ok" tip={`Primary profit centre of plant ${p.plant}`}>primary</SevText>
+              : canEdit && p.active ? <button className="link small" onClick={() => run(() => api(`/org/profit-centres/${p.code}/primary`, { method: 'POST' }), `${p.code} is now the primary profit centre of plant ${p.plant}.`)}>Make primary</button> : ''}</td>
             <td>{p.segment} <span className="muted small">{units.find((s) => s.code === p.segment)?.name}</span></td>
             <td>{p.product_group} <span className="muted small">{products.find((s) => s.code === p.product_group)?.name}</span></td>
             <td>{p.le}</td><td className="num">{(() => { const cv = gaps.coverage.find((c) => c.profit_centre === p.code)
@@ -656,7 +673,7 @@ export function OrgMasters({ ctx }) {
     cc: (<>
       <div className="explain">A cost centre code reads <span className="cc-code"><span className="seg s0">nn</span><span className="seg s1">cc</span><span className="seg s2">s</span><span className="seg s3">p</span><span className="seg s4">dxx</span></span>:
         plant number · legal entity short code · segment · product group · department letter and number. Hover over a part to see what it stands for.</div>
-      <GapBanner objects={['profit_centre']} />
+      <GapBanner objects={['profit_centre', 'plant']} />
       <div className="tab-actions">{addBtn('cc', { profitCentre: '', department: '', pick: [] }, 'Allocate cost centres')}</div>
       {(() => { const { st, set } = L('cc'); const rows = applyList(d.costCentres, st, { ...CC_COLS, __gap: (c) => !c.description }, (c) => [c.code, c.name, c.description, c.dept_letter, c.department, c.profit_centre, d.profitCentres.find((p) => p.code === c.profit_centre)?.plant].join(' ')); return (<>
       <ListBar st={st} set={set} total={d.costCentres.length} shown={rows.length} placeholder="Search code, name, definition, department, profit centre" gaps="Definition missing" />
@@ -677,7 +694,7 @@ export function OrgMasters({ ctx }) {
     gaps: <StatusReport d={d} gaps={gaps} canEdit={canEdit} openSuggestions={openSuggestions} L={L} onRefresh={() => run(async () => {}, 'Report refreshed.')} />,
     cat: (() => {
       const plantOf = (pc) => d.plants.find((p) => p.code === pc.plant)
-      const fitsPc = (t, pc) => { const pl = plantOf(pc); return (!t.unit_segments?.length || t.unit_segments.includes(pc.segment))
+      const fitsPc = (t, pc) => { const pl = plantOf(pc); return (!t.plants?.length || t.plants.includes(pc.plant)) && (!t.unit_segments?.length || t.unit_segments.includes(pc.segment))
         && (!t.plant_functions?.length || t.plant_functions.includes(pl?.function)) && (pl?.departments || []).includes(t.letter) }
       const fits = (t, seg) => !t.unit_segments?.length || t.unit_segments.includes(seg)
       const existing = new Set(d.costCentres.map((c) => c.code))
@@ -696,25 +713,26 @@ export function OrgMasters({ ctx }) {
           {ex && exT && <> Example: template <span className="mono">{exT.letter}{exT.num}</span> “{exT.name}” (for {exT.plant_functions?.join(', ') || 'all functions'}) at plant {ex.plant}
             ({plantOf(ex)?.function}) becomes cost centre <b className="mono">{ex.code}{exT.letter}{exT.num}</b>.</>}
         </div>
-        <div className="tab-actions">{addBtn('tpl', { letter: 'A', num: '', name: '', description: '', unitSegments: '', plantFunctions: [] }, 'Add template')}</div>
+        <div className="tab-actions">{addBtn('tpl', { letter: 'A', num: '', name: '', description: '', unitSegments: '', plantFunctions: [], plants: [] }, 'Add catalogue entry')}</div>
         {(() => { const { st, set } = L('cat'); const rows = applyList(cat.templates, st, TPL_COLS, (t) => [t.letter + t.num, t.name, t.description, cat.departments.find((x) => x.letter === t.letter)?.name, (t.plant_functions || []).join(' '), (t.unit_segments || []).join(' ')].join(' ')); return (<>
         <ListBar st={st} set={set} total={cat.templates.length} shown={rows.length} placeholder="Search code, name, definition, function" />
         <table className="grid">
-          <thead><tr><SortTh st={st} set={set} k="code">Code</SortTh><SortTh st={st} set={set} k="dept">Department</SortTh><SortTh st={st} set={set} k="name">Name and definition</SortTh><th>Plant functions</th><th>Segments</th><th title="Plants whose function and departments suit this entry">Suggested for</th><th>Allocated to</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
+          <thead><tr><SortTh st={st} set={set} k="code">Code</SortTh><SortTh st={st} set={set} k="dept">Department</SortTh><SortTh st={st} set={set} k="name">Name and definition</SortTh><th>Plant functions</th><th>Segments</th><th title="Plants it may be allocated at">Plants</th><th title="Plants whose function and departments suit this entry">Suggested for</th><th>Allocated to</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
           <tbody>
-            {!rows.length && <Empty cols={9} filtered={cat.templates.length > 0} />}
+            {!rows.length && <Empty cols={10} filtered={cat.templates.length > 0} />}
             {rows.map((t) => (
               <tr key={t.letter + t.num} className={!t.active ? 'tint' : ''}>
                 <td className="mono"><b>{t.letter}{t.num}</b></td><td>{cat.departments.find((x) => x.letter === t.letter)?.name}</td>
                 <td>{t.name}{t.description ? <div className="muted small">{t.description}</div> : <div className="small"><SevText sev="warning" tip="Add a definition so users know what belongs here">definition missing</SevText></div>}</td>
                 <td>{t.plant_functions?.length ? t.plant_functions.map((c) => <span key={c} className="chip" title={PLANT_FUNCTIONS[c]}>{c}</span>) : <span className="muted">all</span>}</td>
                 <td>{t.unit_segments?.length ? t.unit_segments.map((c) => <span key={c} className="chip" title={units.find((u) => u.code === c)?.name}>{c}</span>) : <span className="muted">all</span>}</td>
-                <td className="mono small">{d.profitCentres.filter((p) => fitsPc(t, p)).map((p) => p.plant).join(' ') || <span className="muted">no plant yet</span>}</td>
+                <td>{t.plants?.length ? t.plants.map((c) => <span key={c} className="chip plant-chip" title={`Only for plant ${c}`}>{c}</span>) : <span className="muted">all</span>}</td>
+                <td className="mono small">{d.profitCentres.filter((p) => fitsPc(t, p)).map((p) => p.plant).filter((x, i, a) => a.indexOf(x) === i).join(' ') || <span className="muted">no plant yet</span>}</td>
                 <td className="mono small">{(() => { const at = d.costCentres.filter((c) => c.code.endsWith(t.letter + t.num) && c.dept_letter === t.letter).map((c) => c.profit_centre); return at.length ? at.join(' ') : <span className="muted">-</span> })()}</td>
                 <td><Status active={t.active} /></td>
                 <td><RowActions canEdit={canEdit} active={t.active}
-                  onEdit={() => setEdit({ kind: 'tpl', mode: 'edit', key: `${t.letter}${t.num}`, form: { letter: t.letter, num: t.num, name: t.name, description: t.description || '', unitSegments: (t.unit_segments || []).join(', '), plantFunctions: t.plant_functions || [], active: t.active } })}
-                  onToggle={() => run(() => api('/org/cc-catalogue/templates', { method: 'POST', body: { letter: t.letter, num: t.num, name: t.name, description: t.description, unitSegments: t.unit_segments, plantFunctions: t.plant_functions, active: !t.active } }), `Template ${t.letter}${t.num} ${t.active ? 'deactivated' : 'activated'}.`)} /></td>
+                  onEdit={() => setEdit({ kind: 'tpl', mode: 'edit', key: `${t.letter}${t.num}`, form: { letter: t.letter, num: t.num, name: t.name, description: t.description || '', unitSegments: (t.unit_segments || []).join(', '), plantFunctions: t.plant_functions || [], active: t.active, plants: t.plants || [] } })}
+                  onToggle={() => run(() => api('/org/cc-catalogue/templates', { method: 'POST', body: { letter: t.letter, num: t.num, name: t.name, description: t.description, unitSegments: t.unit_segments, plantFunctions: t.plant_functions, active: !t.active } }), `Catalogue entry ${t.letter}${t.num} ${t.active ? 'deactivated' : 'activated'}.`)} /></td>
               </tr>))}
           </tbody>
         </table></>) })()}

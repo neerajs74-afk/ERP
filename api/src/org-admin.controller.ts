@@ -58,7 +58,7 @@ const BplaceIn = z.object({
 const PlantIn = z.object({
   number: z.string().regex(/^[0-9]{2}$/, 'two digits'),                 // the LE short code is added to make the plant code
   le: z.string(), businessPlace: z.string(),
-  name: z.string().min(2).max(80), function: z.enum(['ROF', 'COF', 'PPL', 'PKG', 'CNF', 'TRD', 'ISD', 'HOF']).nullable().optional(),
+  name: z.string().min(2).max(80), function: z.enum(['ROF', 'COF', 'PPL', 'PKG', 'CNF', 'TRD', 'ISD', 'HOF'], { message: 'choose the plant function' }),
   address: AddressIn.nullable().optional(), contactName: Contact.contactName, contactPhone: Contact.contactPhone,
   departments: z.array(z.string().regex(/^[A-Z]$/)).max(26).optional(),  // departments the plant has
   segment: z.string().regex(/^[A-Z]$/).optional().nullable(),             // profit centre the plant adopts
@@ -137,10 +137,12 @@ export class OrgAdminController {
   gaps(@Ctx() ctx: RequestContext) {
     return this.db.withContext(ctx, async (c) => ({
       coverage: (await c.query(`SELECT profit_centre, name, plant, le, active, cc_active, cc_inactive, departments_covered, departments_open,
-                                       departments_gap, departments_info, status
+                                       departments_gap, departments_info, status, is_primary
                                   FROM v_pc_coverage ORDER BY profit_centre`)).rows,
-      gaps: (await c.query(`SELECT severity, object, code, issue, fix FROM v_org_gaps ORDER BY sort, code`)).rows,
-      departments: (await c.query(`SELECT profit_centre, plant, letter, department, department_active, pc_active, ticked, cc_active, cc_inactive
+      gaps: (await c.query(`SELECT severity, object, code, issue, fix, level FROM v_org_gaps ORDER BY sort, code`)).rows,
+      plantDepartments: (await c.query(`SELECT plant, letter, department, department_active, plant_active, ticked, cc_active, primary_pc
+                                          FROM v_plant_department ORDER BY plant, letter`)).rows,
+      departments: (await c.query(`SELECT profit_centre, plant, letter, department, department_active, pc_active, is_primary, ticked, cc_active, cc_inactive, plant_cc_active
                                      FROM v_pc_department ORDER BY profit_centre, letter`)).rows,
       usage: (await c.query(`SELECT letter, name, active, legal_entities, plants, cost_centres, unused_by
                                FROM v_department_usage ORDER BY sort_order, letter`)).rows,
@@ -170,14 +172,15 @@ export class OrgAdminController {
                                   ORDER BY e.code, b.code`),
         plants: await q(`SELECT p.code, p.name, e.code AS le, b.code AS business_place, p.function::text AS function, p.contact_name, p.contact_phone,
                                 p.active, ${addrSql('a')} AS address, pc.code AS profit_centre,
+                                coalesce((SELECT array_agg(x.code ORDER BY NOT x.is_primary, x.code) FROM profit_centre x WHERE x.plant_id = p.plant_id), '{}') AS profit_centres,
                                 coalesce((SELECT array_agg(d.letter ORDER BY d.letter) FROM plant_department d WHERE d.plant_id = p.plant_id), '{}') AS departments
                            FROM plant p JOIN legal_entity e ON e.le_id = p.le_id JOIN business_place b ON b.bplace_id = p.bplace_id
-                           LEFT JOIN address a ON a.address_id = p.address_id LEFT JOIN profit_centre pc ON pc.plant_id = p.plant_id
+                           LEFT JOIN address a ON a.address_id = p.address_id LEFT JOIN profit_centre pc ON pc.plant_id = p.plant_id AND pc.is_primary
                           ORDER BY p.code`),
         segments: await q(`SELECT s.code, s.name, s.kind::text AS kind, s.description, s.active,
                                   (SELECT count(*)::int FROM profit_centre p WHERE p.segment_id = s.segment_id OR p.product_segment_id = s.segment_id) AS profit_centres
                              FROM segment s ORDER BY s.kind, s.code`),
-        profitCentres: await q(`SELECT pc.code, pc.name, pc.description, NOT pc.blocked AS active, u.code AS segment, g.code AS product_group,
+        profitCentres: await q(`SELECT pc.code, pc.name, pc.description, NOT pc.blocked AS active, pc.is_primary, u.code AS segment, g.code AS product_group,
                                        pl.code AS plant, e.code AS le,
                                        (SELECT count(*)::int FROM cost_centre cc WHERE cc.pc_id = pc.pc_id) AS cost_centres,
                                        EXISTS (SELECT 1 FROM journal_line l WHERE l.pc_id = pc.pc_id) AS has_postings
@@ -328,7 +331,13 @@ export class OrgAdminController {
     if (!parts) throw new NotFoundException({ code: 'ERP-ORG-031', message: 'segment or product group not found' });
     const code = parts.plant + segment + productGroup;
     const name = `${parts.plant_name} - ${parts.u_name.toLowerCase()}, ${parts.g_name.toLowerCase()}`.slice(0, 80);
-    const cur = (await c.query(`SELECT pc_id, code FROM profit_centre WHERE plant_id = $1`, [plantId])).rows[0];
+    // the plant form sets the plant's primary profit centre; further lines of business are added as profit centres
+    const same = (await c.query(`SELECT pc_id, is_primary FROM profit_centre WHERE plant_id = $1 AND code = $2`, [plantId, code])).rows[0];
+    if (same) {
+      if (!same.is_primary) await c.query(`SELECT set_primary_profit_centre($1)`, [same.pc_id]);
+      return code;
+    }
+    const cur = (await c.query(`SELECT pc_id, code FROM profit_centre WHERE plant_id = $1 AND is_primary`, [plantId])).rows[0];
     if (!cur) {
       await c.query(`INSERT INTO profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name)
                      VALUES (current_tenant(), $1, $2, $3, $4, $5)`, [parts.u, parts.g, plantId, code, name]);
@@ -436,6 +445,18 @@ export class OrgAdminController {
           WHERE pl.code = $1 AND u.kind = 'unit' AND u.code = $2 AND g.kind = 'product' AND g.code = $3 RETURNING code`,
         [p.plant, p.segment, p.productGroup, p.name, p.description])).rows[0]
         ?? (() => { throw new NotFoundException({ code: 'ERP-ORG-031', message: 'plant, segment or product group not found' }); })();
+    });
+  }
+
+  /** Make this profit centre its plant's primary one (for plant-wide items). */
+  @Post('profit-centres/:code/primary')
+  primaryPc(@Ctx() ctx: RequestContext, @Param('code') code: string) {
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const pc = (await c.query(`SELECT pc_id FROM profit_centre WHERE code = $1`, [code])).rows[0];
+      if (!pc) throw new NotFoundException({ code: 'ERP-ORG-031', message: `profit centre ${code} not found` });
+      await c.query(`SELECT set_primary_profit_centre($1)`, [pc.pc_id]);
+      return { code, primary: true };
     });
   }
 

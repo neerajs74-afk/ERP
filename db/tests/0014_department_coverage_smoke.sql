@@ -21,14 +21,14 @@ SELECT set_config('app.user_id', '30000000-0000-0000-0000-000000000004', false);
 SELECT pg_temp.check('Seed: no errors or warnings', NOT EXISTS (SELECT 1 FROM v_org_gaps WHERE severity IN ('error', 'warning')),
   coalesce((SELECT string_agg(code || ': ' || issue, '; ') FROM v_org_gaps WHERE severity <> 'info'), 'none'));
 SELECT pg_temp.check('Seed: departments given to XYZL but used at no plant are information',
-  (SELECT string_agg(code, '' ORDER BY code) FROM v_org_gaps WHERE severity = 'info' AND object = 'department') = 'CO',
+  (SELECT string_agg(code, '' ORDER BY code) FROM v_org_gaps WHERE severity = 'info' AND object = 'department' AND issue LIKE 'Given to XYZL%') = 'CO',
   (SELECT string_agg(code || ' ' || issue, '; ') FROM v_org_gaps WHERE severity = 'info'));
 
 -- an active department ticked on the plant loses its only cost centre -> red gap
 UPDATE cost_centre SET blocked = true WHERE code = '02XZKEB02';
 SELECT pg_temp.check('Active department without a cost centre is an error',
-  EXISTS (SELECT 1 FROM v_org_gaps WHERE severity = 'error' AND code = '02XZKE' AND issue LIKE 'Department B (%) is ticked at plant 02XZ but has no active cost centre'),
-  coalesce((SELECT string_agg(issue, '; ') FROM v_org_gaps WHERE code = '02XZKE'), 'none'));
+  EXISTS (SELECT 1 FROM v_org_gaps WHERE severity = 'error' AND object = 'plant' AND code = '02XZ' AND issue LIKE 'Department B (%) is ticked but none of the plant''s profit centres has an active cost centre for it'),
+  coalesce((SELECT string_agg(issue, '; ') FROM v_org_gaps WHERE code = '02XZ'), 'none'));
 SELECT pg_temp.check('Coverage marks it as a gap', (SELECT departments_gap = '{B}' AND departments_open = '{B}' FROM v_pc_coverage WHERE profit_centre = '02XZKE'), 'B');
 SELECT pg_temp.check('Matrix row: ticked, active, no active cost centre, one inactive',
   (SELECT ticked AND department_active AND cc_active = 0 AND cc_inactive = 1 FROM v_pc_department WHERE profit_centre = '02XZKE' AND letter = 'B'), 'B at 02XZKE');
@@ -37,13 +37,13 @@ SELECT pg_temp.check('Matrix row: ticked, active, no active cost centre, one ina
 UPDATE cost_centre SET blocked = true WHERE code = '02XZKEK01';
 UPDATE cc_department SET active = false WHERE letter = 'K';
 SELECT pg_temp.check('Inactive department without a cost centre is information',
-  EXISTS (SELECT 1 FROM v_org_gaps WHERE severity = 'info' AND code = '02XZKE' AND issue LIKE 'Department K (%) is inactive%')
+  EXISTS (SELECT 1 FROM v_org_gaps WHERE severity = 'info' AND code = '02XZ' AND issue LIKE 'Department K (%) is inactive%')
   AND NOT EXISTS (SELECT 1 FROM v_org_gaps WHERE severity = 'error' AND issue LIKE 'Department K %'),
-  coalesce((SELECT string_agg(severity || ' ' || issue, '; ') FROM v_org_gaps WHERE code = '02XZKE'), 'none'));
+  coalesce((SELECT string_agg(severity || ' ' || issue, '; ') FROM v_org_gaps WHERE code = '02XZ'), 'none'));
 SELECT pg_temp.check('Coverage keeps it apart from gaps', (SELECT departments_info = '{K}' AND departments_gap = '{B}' FROM v_pc_coverage WHERE profit_centre = '02XZKE'), 'K info, B gap');
 UPDATE cc_department SET active = true WHERE letter = 'K';
 UPDATE cost_centre SET blocked = false WHERE code IN ('02XZKEB02', '02XZKEK01');
-SELECT pg_temp.check('Both closed again', NOT EXISTS (SELECT 1 FROM v_org_gaps WHERE code = '02XZKE'), 'clean');
+SELECT pg_temp.check('Both closed again', NOT EXISTS (SELECT 1 FROM v_org_gaps WHERE code IN ('02XZ', '02XZKE')), 'clean');
 
 SELECT pg_temp.check('Department usage counts plants and cost centres',
   (SELECT plants = 5 AND cost_centres = 5 AND legal_entities = '{UVWL,XYZL}' FROM v_department_usage WHERE letter = 'A'),

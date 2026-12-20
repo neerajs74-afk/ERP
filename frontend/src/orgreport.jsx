@@ -5,7 +5,46 @@ import { SevIcon, SevText } from './sev'
 /* Organisation status report (OX18, last tab): what is missing in the organisation masters, by legal entity,
    profit centre and department. Red = gap to fix, amber = warning, green = information or fine. */
 
-export const OBJ_LABEL = { profit_centre: 'Profit centre', plant: 'Plant', segment: 'Segment', product_group: 'Product group', cost_centre: 'Cost centre', department: 'Department' }
+export const OBJ_LABEL = { group: 'Group', legal_entity: 'Legal entity', business_place: 'GSTIN', profit_centre: 'Profit centre', plant: 'Plant', segment: 'Segment',
+  product_group: 'Product group', cost_centre: 'Cost centre', department: 'Department', catalogue_entry: 'Catalogue entry' }
+const LEVELS = { 1: 'Group', 2: 'Legal entity', 3: 'GSTIN', 4: 'Plant', 5: 'Profit centre', 6: 'Cost centre', 7: 'Group lists' }
+const worst = (list) => (list.some((g) => g.severity === 'error') ? 'error' : list.some((g) => g.severity === 'warning') ? 'warning' : list.length ? 'info' : 'ok')
+
+/* Top-down structure: group > legal entities > GSTINs > plants > profit centres, each with its own checks */
+function StructureTree({ d, issues }) {
+  const of = (object, code) => issues.filter((g) => g.object === object && g.code === code)
+  const Node = ({ object, code, label, sub, active = true, children }) => {
+    const list = of(object, code); const sev = worst(list)
+    const tip = list.length ? list.map((g) => `${g.severity === 'error' ? 'Gap' : g.severity === 'warning' ? 'Warning' : 'Info'}: ${g.issue}`).join(' · ') : 'Complete'
+    return (
+      <li className={active ? '' : 'tint'}>
+        <span className="node"><SevIcon sev={sev} size={15} tip={tip} align="left" /><span className="node-kind">{OBJ_LABEL[object]}</span> <b className="mono">{code}</b> {label && <span className="muted small">{label}</span>}
+          {sub && <span className="node-sub">{sub}</span>}{!active && <span className="status off">Inactive</span>}
+          {list.length > 0 && <span className="node-issues">{list.map((g, i) => <span key={i} className={`sev-${g.severity}-text`}>{g.issue}</span>)}</span>}</span>
+        {children && <ul>{children}</ul>}
+      </li>)
+  }
+  const ccCount = (pc) => d.costCentres.filter((c) => c.profit_centre === pc && c.active).length
+  return (
+    <ul className="tree">
+      <Node object="group" code={d.group.code} label={d.group.name} sub={`${d.legalEntities.filter((e) => e.active).length} legal entities`}>
+        {d.legalEntities.map((e) => (
+          <Node key={e.code} object="legal_entity" code={e.code} label={e.name} active={e.active}
+                sub={`${d.businessPlaces.filter((b) => b.le === e.code).length} GSTINs · ${d.plants.filter((p) => p.le === e.code).length} plants`}>
+            {d.businessPlaces.filter((b) => b.le === e.code).map((b) => (
+              <Node key={b.code} object="business_place" code={b.code} label={b.gstin} active={b.active}>
+                {d.plants.filter((p) => p.business_place === b.code).map((p) => (
+                  <Node key={p.code} object="plant" code={p.code} label={p.name} active={p.active}
+                        sub={`${p.function} · departments ${(p.departments || []).join('') || 'none'}`}>
+                    {d.profitCentres.filter((pc) => pc.plant === p.code).map((pc) => (
+                      <Node key={pc.code} object="profit_centre" code={pc.code} label={pc.name} active={pc.active}
+                            sub={`${pc.is_primary ? 'primary · ' : ''}${ccCount(pc.code)} active cost centres`} />))}
+                  </Node>))}
+              </Node>))}
+          </Node>))}
+      </Node>
+    </ul>)
+}
 const COVERAGE_STATUS = {
   ok: ['ok', 'Covered', 'Has at least one active cost centre'],
   none: ['error', 'No cost centre', 'No cost centre at all: expense and income cannot be posted to this profit centre'],
@@ -33,6 +72,8 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
     if (g.object === 'plant') return d.plants.find((p) => p.code === g.code)?.le
     if (g.object === 'cost_centre') return pcOf(d.costCentres.find((c) => c.code === g.code)?.profit_centre)?.le
     if (g.object === 'department') return (g.issue.match(/^Given to (\S+)/) || [])[1]
+    if (g.object === 'legal_entity') return g.code
+    if (g.object === 'business_place') return d.businessPlaces.find((b) => b.code === g.code)?.le
     return null
   }
   const issues = gaps.gaps.map((g) => ({ ...g, le: leOf(g) || '' }))
@@ -41,7 +82,7 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
 
   const activePcs = gaps.coverage.filter((c) => c.active)
   const covered = activePcs.filter((c) => c.status === 'ok').length
-  const ticked = gaps.departments.filter((x) => x.pc_active && x.ticked && x.department_active)
+  const ticked = gaps.plantDepartments.filter((x) => x.plant_active && x.ticked && x.department_active)   // per plant: any of its profit centres
   const tickedCovered = ticked.filter((x) => x.cc_active > 0).length
   const defined = [...d.segments, ...d.costCentres, ...d.departments].filter((x) => x.active)
   const definedOk = defined.filter((x) => (x.description || '').trim()).length
@@ -50,8 +91,8 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
 
   const csv = () => {
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
-    const lines = [['Severity', 'Object', 'Code', 'Legal entity', 'What is missing', 'How to fix'].map(q).join(',')]
-      .concat(issues.map((g) => [g.severity, OBJ_LABEL[g.object] || g.object, g.code, g.le, g.issue, g.fix].map(q).join(',')))
+    const lines = [['Severity', 'Level', 'Object', 'Code', 'Legal entity', 'What is missing', 'How to fix'].map(q).join(',')]
+      .concat(issues.map((g) => [g.severity, LEVELS[g.level], OBJ_LABEL[g.object] || g.object, g.code, g.le, g.issue, g.fix].map(q).join(',')))
     const url = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/csv' }))
     const a = document.createElement('a'); a.href = url; a.download = `org-status-${gaps.asOf.slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(url)
   }
@@ -64,7 +105,7 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
     __gap: (c) => c.status === 'none' || c.status === 'only_inactive' || c.departments_gap.length > 0,
   }, (c) => [c.profit_centre, c.name, c.plant, c.le, COVERAGE_STATUS[c.status][1], c.departments_gap.join(' ')].join(' '))
   const issueRows = applyList(issues.filter((g) => !sevFilter || g.severity === sevFilter), issuesL.st, {
-    sev: (g) => SEV_ORDER[g.severity], object: (g) => OBJ_LABEL[g.object], code: (g) => g.code, le: (g) => g.le, issue: (g) => g.issue,
+    sev: (g) => SEV_ORDER[g.severity], level: (g) => g.level * 10 + SEV_ORDER[g.severity], object: (g) => OBJ_LABEL[g.object], code: (g) => g.code, le: (g) => g.le, issue: (g) => g.issue,
   }, (g) => [g.severity, OBJ_LABEL[g.object], g.code, g.le, g.issue, g.fix].join(' '))
   const useRows = applyList(gaps.usage, use.st, {
     letter: (u) => u.letter, name: (u) => u.name, plants: (u) => u.plants, ccs: (u) => u.cost_centres, active: (u) => (u.active ? 0 : 1),
@@ -76,8 +117,10 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
     if (x.cc_active > 0 && x.ticked) return <><SevIcon sev="ok" size={15} tip={`${x.cc_active} active cost centre${x.cc_active > 1 ? 's' : ''} for ${letter} (${x.department})`} /><span className="cnt">{x.cc_active}</span></>
     if (x.cc_active > 0) return <><SevIcon sev="warning" size={15} tip={`${x.cc_active} cost centre${x.cc_active > 1 ? 's' : ''} for ${letter} (${x.department}), but the department is not ticked on plant ${x.plant}: tick it so suggestions and checks include it`} /><span className="cnt">{x.cc_active}</span></>
     if (!pc.active) return <SevIcon sev="info" size={15} tip="Profit centre inactive: not checked" />
+    if (x.plant_cc_active > 0) return <span className="dot" title={`Covered at plant ${x.plant} by another of its profit centres`}>·</span>
     if (!x.department_active) return <SevIcon sev="info" size={15} tip={`${letter} (${x.department}) is inactive: no cost centre needed while it stays inactive`} />
-    return <SevIcon sev="error" size={15} tip={`${letter} (${x.department}) is ticked on plant ${x.plant} but has no active cost centre${x.cc_inactive ? ` (${x.cc_inactive} inactive)` : ''}`} />
+    if (!x.is_primary) return <span className="dot" title={`Gap shown on the plant's primary profit centre`}>·</span>
+    return <SevIcon sev="error" size={15} tip={`${letter} (${x.department}) is ticked on plant ${x.plant} but none of its profit centres has an active cost centre${x.cc_inactive ? ` (${x.cc_inactive} inactive here)` : ''}`} />
   }
 
   return (<>
@@ -104,11 +147,17 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
       <Tile sev="info" value={nInfo} label="information" tip="For your attention only" />
       <Tile sev={covered === activePcs.length ? 'ok' : 'error'} value={`${covered} / ${activePcs.length}`} label="active profit centres with a cost centre"
             tip="Every active profit centre needs at least one active cost centre" bar={pct(covered, activePcs.length)} />
-      <Tile sev={tickedCovered === ticked.length ? 'ok' : 'error'} value={`${tickedCovered} / ${ticked.length}`} label="ticked active departments with a cost centre"
-            tip="Each active department ticked on a plant needs an active cost centre at that plant's profit centre" bar={pct(tickedCovered, ticked.length)} />
+      <Tile sev={tickedCovered === ticked.length ? 'ok' : 'error'} value={`${tickedCovered} / ${ticked.length}`} label="ticked plant departments with a cost centre"
+            tip="Each active department ticked on a plant needs an active cost centre in one of that plant's profit centres" bar={pct(tickedCovered, ticked.length)} />
       <Tile sev={definedOk === defined.length ? 'ok' : 'warning'} value={`${pct(definedOk, defined.length)}%`} label="definitions filled in"
             tip="Segments, product groups, departments and cost centres with a written definition" bar={pct(definedOk, defined.length)} />
     </div>
+
+    <section className="report-section">
+      <h3>Structure, top down</h3>
+      <p className="muted small">Group, then each legal entity, its GSTINs, the plants under each GSTIN and the profit centres of each plant. A mark sums up the checks on that level; what is missing is written beside it.</p>
+      <StructureTree d={d} issues={issues} />
+    </section>
 
     <section className="report-section">
       <h3>By legal entity</h3>
@@ -135,7 +184,7 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
 
     <section className="report-section">
       <h3>Departments by profit centre</h3>
-      <p className="muted small">One row per profit centre, one column per department used. Green with a count: covered. Red: ticked on the plant, no active cost centre.
+      <p className="muted small">One row per profit centre, one column per department used. Green with a count: covered here. Red (on the plant's primary profit centre): ticked on the plant and no profit centre of the plant has an active cost centre for it.
         Amber: cost centres exist but the department is not ticked on the plant. Green without a count: the department is inactive. A dot: not ticked.</p>
       <table className="grid matrix">
         <thead><tr><th>Profit centre</th><th>Plant</th>{matrixLetters.map((l) => <th key={l} className="c" title={d.departments.find((x) => x.letter === l)?.name}>{l}</th>)}</tr></thead>
@@ -167,7 +216,7 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
                 {!c.departments_open.length && <span className="muted small">none</span>}</td>
               <td>{deptGap ? <SevText sev="error" tip={`Departments ${c.departments_gap.join(', ')} are ticked on plant ${c.plant} but have no active cost centre`}>Departments open</SevText>
                 : <SevText sev={sev} tip={tip}>{label}</SevText>}</td>
-              <td>{canEdit && c.active && (sev === 'error' || c.departments_open.length > 0) && <button className="link small" onClick={() => openSuggestions(c.plant)}>Suggest cost centres</button>}</td>
+              <td>{canEdit && c.active && (sev === 'error' || c.departments_open.length > 0) && <button className="link small" onClick={() => openSuggestions(c.plant, c.profit_centre)}>Suggest cost centres</button>}</td>
             </tr>)
         })}</tbody>
       </table>
@@ -202,15 +251,16 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
       <ListBar st={issuesL.st} set={issuesL.set} total={issues.length} shown={issueRows.length} placeholder="Search object, code, entity, text" noStatus />
       {!issues.length ? <div className="alert ok">Nothing to report: no gaps, warnings or information.</div> : (
         <table className="grid">
-          <thead><tr><SortTh st={issuesL.st} set={issuesL.set} k="sev">Severity</SortTh><SortTh st={issuesL.st} set={issuesL.set} k="object">Object</SortTh><SortTh st={issuesL.st} set={issuesL.set} k="code">Code</SortTh>
+          <thead><tr><SortTh st={issuesL.st} set={issuesL.set} k="sev">Severity</SortTh><SortTh st={issuesL.st} set={issuesL.set} k="level">Level</SortTh><SortTh st={issuesL.st} set={issuesL.set} k="object">Object</SortTh><SortTh st={issuesL.st} set={issuesL.set} k="code">Code</SortTh>
             <SortTh st={issuesL.st} set={issuesL.set} k="le">LE</SortTh><SortTh st={issuesL.st} set={issuesL.set} k="issue">What is missing</SortTh><th>How to fix</th><th></th></tr></thead>
-          <tbody>{!issueRows.length && <Empty cols={7} filtered />}{issueRows.map((g, i) => {
+          <tbody>{!issueRows.length && <Empty cols={8} filtered />}{issueRows.map((g, i) => {
             const cv = g.object === 'profit_centre' && gaps.coverage.find((c) => c.profit_centre === g.code)
             return (
               <tr key={g.object + g.code + g.issue + i}>
                 <td><SevText sev={g.severity} tip={g.fix}>{g.severity === 'error' ? 'Gap' : g.severity === 'warning' ? 'Warning' : 'Information'}</SevText></td>
-                <td>{OBJ_LABEL[g.object] || g.object}</td><td className="mono">{g.code}</td><td>{g.le}</td><td>{g.issue}</td><td className="small">{g.fix}</td>
-                <td>{canEdit && cv && g.severity === 'error' && <button className="link small" onClick={() => openSuggestions(cv.plant)}>Suggest cost centres</button>}</td>
+                <td className="small">{g.level}. {LEVELS[g.level]}</td><td>{OBJ_LABEL[g.object] || g.object}</td><td className="mono">{g.code}</td><td>{g.le}</td><td>{g.issue}</td><td className="small">{g.fix}</td>
+                <td>{canEdit && g.severity === 'error' && (cv ? <button className="link small" onClick={() => openSuggestions(cv.plant, cv.profit_centre)}>Suggest cost centres</button>
+                  : g.object === 'plant' && /^Department/.test(g.issue) ? <button className="link small" onClick={() => openSuggestions(g.code)}>Suggest cost centres</button> : null)}</td>
               </tr>)
           })}</tbody>
         </table>)}

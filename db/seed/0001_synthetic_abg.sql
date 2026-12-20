@@ -231,3 +231,19 @@ SELECT pc.tenant_id, pl.le_id, pc.pc_id, s.code, s.name, s.description, s.letter
                                        ('03XZAC','D01'), ('03XZAC','E01'), ('03XZAC','F01'), ('03XZAC','G01'), ('03XZAC','I01'), ('03XZAC','J01'),
                                        ('01UVTA','D01'), ('01UVTA','A01'), ('01UVTA','H01'), ('01UVTA','O01'),
                                        ('02UVAC','D01'), ('02UVAC','E01'), ('02UVAC','O01'));
+
+-- A plant can run several lines of business: the Mathura crushing plant also trades agri commodities
+-- (second profit centre 01XZTA; 01XZPE stays primary).
+INSERT INTO profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name, description)
+SELECT p.tenant_id, (SELECT segment_id FROM segment WHERE kind = 'unit' AND code = 'T'), (SELECT segment_id FROM segment WHERE kind = 'product' AND code = 'A'),
+       p.plant_id, '01XZTA', 'COF-Mathura - trading, agri commodity', 'Seed and commodity trading run from the Mathura plant.'
+  FROM plant p WHERE p.code = '01XZ';
+-- A plant-specific catalogue entry: the kolhu lines exist only at Mathura
+INSERT INTO cc_template (tenant_id, letter, num, name, description, plant_functions) VALUES
+ ('a0000000-0000-0000-0000-000000000001','B','05','Kolhu lines','Kolhu (traditional expeller) lines at the Mathura crushing plant: line staff, power, consumables.',ARRAY['COF']);
+INSERT INTO cc_template_plant (tenant_id, letter, num, plant_id)
+SELECT tenant_id, 'B', '05', plant_id FROM plant WHERE code = '01XZ';
+INSERT INTO cost_centre (tenant_id, le_id, pc_id, code, name)
+SELECT pc.tenant_id, pl.le_id, pc.pc_id, pc.code || x, x FROM profit_centre pc JOIN plant pl USING (plant_id), unnest(ARRAY['B03']) x WHERE pc.code = '01XZTA'
+UNION ALL
+SELECT pc.tenant_id, pl.le_id, pc.pc_id, pc.code || 'B05', 'B05' FROM profit_centre pc JOIN plant pl USING (plant_id) WHERE pc.code = '01XZPE';

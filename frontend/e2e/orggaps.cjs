@@ -18,7 +18,7 @@ const assert = (ok, msg) => { if (!ok) { console.error('ASSERT FAILED:', msg); p
 
   await page.getByRole('tab', { name: 'Cost centres' }).click(); await page.waitForSelector('.list-bar');
   const all = await codes(); log('cost centres:', all.length);
-  assert(all.length === 23, 'seed has 23 cost centres');
+  assert(all.length === 25, 'seed has 25 cost centres');
   await page.getByLabel('Search the list').fill('admin office');
   const found = await codes(); log('search "admin office":', found.join(' '));
   assert(found.length >= 2 && found.every((c) => /A01$/.test(c)), 'search filters to the admin offices');
@@ -36,7 +36,7 @@ const assert = (ok, msg) => { if (!ok) { console.error('ASSERT FAILED:', msg); p
   // an active department ticked on the plant loses its only cost centre -> red gap
   await row('02XZKEB02').getByRole('button', { name: 'Deactivate' }).click(); await page.waitForSelector('.alert.ok:has-text("02XZKEB02 deactivated.")');
   let banner = (await page.locator('.gap-banner').innerText()).replace(/\s+/g, ' '); log('banner:', banner);
-  assert(/02XZKE Department B .* ticked at plant 02XZ but has no active cost centre/.test(banner), 'department gap in banner');
+  assert(/02XZ Department B .* is ticked but none of the plant's profit centres has an active cost centre/.test(banner), 'department gap in banner');
   assert(await page.locator('.gap-banner .sev-error').count() >= 2, 'red triangle marks');
   const tip = await page.locator('.gap-banner .gap-item .sev-error').first().getAttribute('data-tip'); log('tooltip on the mark:', tip);
   await page.locator('.gap-banner .gap-item .sev-error').first().hover();
@@ -63,7 +63,7 @@ const assert = (ok, msg) => { if (!ok) { console.error('ASSERT FAILED:', msg); p
   await page.getByRole('button', { name: /Gaps \(/ }).click();
   log('issues, gaps only:', (await page.locator('.report-section').last().locator('tbody tr').allInnerTexts()).length);
   await page.getByRole('button', { name: /Information \(/ }).click();
-  log('information:', (await page.locator('.report-section').last().locator('tbody tr td:nth-child(5)').allInnerTexts()).join(' | '));
+  log('information:', (await page.locator('.report-section').last().locator('tbody tr td:nth-child(6)').allInnerTexts()).join(' | '));
 
   // fix everything again
   await page.getByRole('tab', { name: 'Cost centres' }).click();
@@ -72,6 +72,34 @@ const assert = (ok, msg) => { if (!ok) { console.error('ASSERT FAILED:', msg); p
   }
   assert(await page.locator('.gap-banner').count() === 0, 'gaps closed');
   log('all gaps closed; banner gone');
+
+  // plant-specific catalogue entry: B05 Kolhu lines only at 01XZ
+  await page.getByRole('button', { name: 'Allocate cost centres' }).click();
+  const panel = page.locator('form.edit-panel');
+  await panel.locator('select').nth(0).selectOption('02XZKE');
+  await panel.locator('select').nth(1).selectOption('B');
+  const b05 = (await panel.locator('tr', { hasText: 'B05' }).innerText()).replace(/\s+/g, ' '); log('B05 at 02XZKE:', b05);
+  assert(/only for 01XZ/.test(b05) && await panel.getByRole('checkbox', { name: 'Allocate B05' }).isDisabled(), 'B05 locked to 01XZ');
+  await panel.locator('select').nth(0).selectOption('01XZTA');
+  await panel.locator('select').nth(1).selectOption('B');
+  assert(!(await panel.getByRole('checkbox', { name: 'Allocate B05' }).isDisabled()), 'B05 open at 01XZTA');
+  log('B05 can be allocated at 01XZTA (same plant, second profit centre)');
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+
+  // several profit centres per plant, one primary
+  await page.getByRole('tab', { name: 'Profit centres' }).click(); await page.getByLabel('Show').selectOption('');
+  log('01XZ profit centres:', (await page.locator('tr', { hasText: '01XZ' }).allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').slice(0, 60)).join(' | '));
+  await row('01XZTA').getByRole('button', { name: 'Make primary' }).click(); await page.waitForSelector('.alert.ok:has-text("01XZTA is now the primary profit centre of plant 01XZ.")');
+  await row('01XZPE').getByRole('button', { name: 'Make primary' }).click(); await page.waitForSelector('.alert.ok:has-text("01XZPE is now the primary profit centre")');
+  log('primary switched to 01XZTA and back');
+  await page.getByRole('tab', { name: 'Plants' }).click();
+  log('plant 01XZ profit centres:', (await row('01XZ').first().locator('td').nth(5).innerText()).replace(/\s+/g, ' '));
+
+  // top-down structure tree
+  await page.getByRole('tab', { name: /Status report/ }).click(); await page.waitForSelector('text=Structure, top down');
+  const tree = (await page.locator('ul.tree').innerText()).split('\n').filter(Boolean);
+  log('structure tree:', tree.length, 'lines; first:', tree.slice(0, 6).join(' / '));
+  await page.screenshot({ path: `${SHOTS}/gaps-3-tree.png`, fullPage: true });
   log('page errors:', errors.length ? errors : 'none');
   await browser.close(); if (errors.length) process.exit(1);
 })();

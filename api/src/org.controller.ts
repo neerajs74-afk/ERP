@@ -11,6 +11,7 @@ const TemplateIn = z.object({
   unitSegments: z.array(z.string().min(1).max(8)).max(20).nullable().optional(),
   plantFunctions: z.array(z.enum(['ROF', 'COF', 'PPL', 'PKG', 'CNF', 'TRD', 'ISD', 'HOF'])).max(8).nullable().optional(),
   description: z.string().max(400).nullable().optional(),
+  plants: z.array(z.string().min(2).max(12)).max(200).optional(),     // plant-specific entry; [] = every plant
   active: z.boolean().optional(),
 });
 
@@ -81,7 +82,10 @@ export class OrgController {
       return {
         departments: (await c.query(`SELECT letter, name FROM cc_department ORDER BY letter`)).rows,
         templates: (await c.query(
-          `SELECT letter, num, name, description, unit_segments, plant_functions, active FROM cc_template ORDER BY letter, num`)).rows,
+          `SELECT t.letter, t.num, t.name, t.description, t.unit_segments, t.plant_functions, t.active,
+                  coalesce((SELECT array_agg(p.code ORDER BY p.code) FROM cc_template_plant x JOIN plant p USING (plant_id)
+                             WHERE x.tenant_id = t.tenant_id AND x.letter = t.letter AND x.num = t.num), '{}') AS plants
+             FROM cc_template t ORDER BY t.letter, t.num`)).rows,
       };
     });
   }
@@ -100,7 +104,17 @@ export class OrgController {
          RETURNING letter, num, name, description, unit_segments, plant_functions, active`,
         [t.letter, t.num, t.name, t.unitSegments?.length ? t.unitSegments : null, t.plantFunctions?.length ? t.plantFunctions : null,
          t.description?.trim() || null, t.active ?? null]);
-      return r.rows[0];
+      if (t.plants) {      // plant-specific entry: only these plants (empty list = every plant)
+        const found = (await c.query(`SELECT plant_id, code FROM plant WHERE code = ANY ($1::text[])`, [t.plants])).rows;
+        const missing = t.plants.filter((p) => !found.some((f) => f.code === p));
+        if (missing.length) throw new NotFoundException({ code: 'ERP-ORG-031', message: `plant ${missing.join(', ')} not found` });
+        await c.query(`DELETE FROM cc_template_plant WHERE letter = $1 AND num = $2 AND NOT (plant_id = ANY ($3::uuid[]))`,
+          [t.letter, t.num, found.map((f) => f.plant_id)]);
+        await c.query(`INSERT INTO cc_template_plant (tenant_id, letter, num, plant_id)
+                       SELECT current_tenant(), $1, $2, x FROM unnest($3::uuid[]) x ON CONFLICT DO NOTHING`, [t.letter, t.num, found.map((f) => f.plant_id)]);
+        await c.query('SET CONSTRAINTS ALL IMMEDIATE');     // a list that strands allocations fails here (ERP-ORG-045)
+      }
+      return { ...r.rows[0], plants: t.plants ?? undefined };
     });
   }
 
@@ -117,17 +131,21 @@ export class OrgController {
 
   /** Suggested cost centres for a plant: catalogue templates for its function, segment and departments. */
   @Get('plants/:code/cost-centre-suggestions')
-  suggestions(@Ctx() ctx: RequestContext, @Param('code') code: string) {
+  suggestions(@Ctx() ctx: RequestContext, @Param('code') code: string, @Query('pc') pcCode?: string) {
     return this.db.withContext(ctx, async (c) => {
       await requireAny(c, 'report.view', 'master.manage');
       const p = (await c.query(
         `SELECT pl.code, pl.function::text AS function, pc.pc_id, pc.code AS profit_centre,
                 coalesce((SELECT array_agg(letter ORDER BY letter) FROM plant_department d WHERE d.plant_id = pl.plant_id), '{}') AS departments
-           FROM plant pl LEFT JOIN profit_centre pc ON pc.plant_id = pl.plant_id WHERE pl.code = $1`, [code])).rows[0];
+           FROM plant pl LEFT JOIN profit_centre pc ON pc.plant_id = pl.plant_id
+                AND (CASE WHEN $2::text IS NULL THEN pc.is_primary ELSE pc.code = $2 END)
+          WHERE pl.code = $1`, [code, pcCode || null])).rows[0];
       if (!p) throw new NotFoundException({ code: 'ERP-ORG-031', message: `plant ${code} not found` });
       const rows = p.pc_id ? (await c.query(
         `SELECT letter || num AS template, code, name, description, department, already FROM cc_suggestions($1)`, [p.pc_id])).rows : [];
-      return { plant: p.code, function: p.function, profitCentre: p.profit_centre, departments: p.departments, suggestions: rows };
+      const pcs = (await c.query(`SELECT pc.code, pc.is_primary FROM profit_centre pc JOIN plant pl USING (plant_id)
+                                   WHERE pl.code = $1 AND NOT pc.blocked ORDER BY NOT pc.is_primary, pc.code`, [code])).rows;
+      return { plant: p.code, function: p.function, profitCentre: p.profit_centre, profitCentres: pcs, departments: p.departments, suggestions: rows };
     });
   }
 
