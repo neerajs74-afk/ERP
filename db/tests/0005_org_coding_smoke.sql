@@ -49,27 +49,27 @@ VALUES ('c9100000-0000-0000-0000-000000000002', current_tenant(), :LE, :BP, '02X
 SELECT pg_temp.check('Plant 01XY accepted with function', (SELECT function::text FROM plant WHERE code = '01XY') = 'COF', 'COF');
 
 SELECT pg_temp.expect_error('Segment code is one letter',
-  $q$INSERT INTO erp.segment (tenant_id, code, name) VALUES (erp.current_tenant(), 'PROD', 'Production')$q$, 'ERP-ORG-003');
-INSERT INTO segment (segment_id, tenant_id, code, name, kind) VALUES
- ('d9000000-0000-0000-0000-000000000001', current_tenant(), 'P', 'Production & processing', 'unit'),
- ('d9000000-0000-0000-0000-000000000002', current_tenant(), 'K', 'Packaging', 'unit'),
- ('d9000000-0000-0000-0000-000000000003', current_tenant(), 'E', 'Edible oil', 'product');
+  $q$INSERT INTO erp.segment (tenant_id, code, name, description) VALUES (erp.current_tenant(), 'PROD', 'Production', 'Test definition')$q$, 'ERP-ORG-003');
+INSERT INTO segment (segment_id, tenant_id, code, name, kind, description) VALUES
+ ('d9000000-0000-0000-0000-000000000001', current_tenant(), 'P', 'Production & processing', 'unit', 'Test definition'),
+ ('d9000000-0000-0000-0000-000000000002', current_tenant(), 'K', 'Packaging', 'unit', 'Test definition'),
+ ('d9000000-0000-0000-0000-000000000003', current_tenant(), 'E', 'Edible oil', 'product', 'Test definition');
 
 SELECT pg_temp.expect_error('Main segment must be a unit segment',
-  $q$INSERT INTO erp.profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name)
-     VALUES (erp.current_tenant(), 'd9000000-0000-0000-0000-000000000003', 'd9000000-0000-0000-0000-000000000003', 'c9100000-0000-0000-0000-000000000001', '01XYEE', 'x')$q$, 'ERP-ORG-005');
+  $q$INSERT INTO erp.profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name, description)
+     VALUES (erp.current_tenant(), 'd9000000-0000-0000-0000-000000000003', 'd9000000-0000-0000-0000-000000000003', 'c9100000-0000-0000-0000-000000000001', '01XYEE', 'x', 'Test definition')$q$, 'ERP-ORG-005');
 SELECT pg_temp.expect_error('Product segment must be a product segment',
-  $q$INSERT INTO erp.profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name)
-     VALUES (erp.current_tenant(), 'd9000000-0000-0000-0000-000000000001', 'd9000000-0000-0000-0000-000000000002', 'c9100000-0000-0000-0000-000000000001', '01XYPK', 'x')$q$, 'ERP-ORG-006');
+  $q$INSERT INTO erp.profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name, description)
+     VALUES (erp.current_tenant(), 'd9000000-0000-0000-0000-000000000001', 'd9000000-0000-0000-0000-000000000002', 'c9100000-0000-0000-0000-000000000001', '01XYPK', 'x', 'Test definition')$q$, 'ERP-ORG-006');
 SELECT pg_temp.expect_error('Structured PC needs plant and product segment',
-  $q$INSERT INTO erp.profit_centre (tenant_id, segment_id, code, name)
-     VALUES (erp.current_tenant(), 'd9000000-0000-0000-0000-000000000001', 'PE', 'x')$q$, 'ERP-ORG-007');
+  $q$INSERT INTO erp.profit_centre (tenant_id, segment_id, code, name, description)
+     VALUES (erp.current_tenant(), 'd9000000-0000-0000-0000-000000000001', 'PE', 'x', 'Test definition')$q$, 'ERP-ORG-007');
 SELECT pg_temp.expect_error('PC code must be plant + unit + product',
-  $q$INSERT INTO erp.profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name)
-     VALUES (erp.current_tenant(), 'd9000000-0000-0000-0000-000000000001', 'd9000000-0000-0000-0000-000000000003', 'c9100000-0000-0000-0000-000000000001', 'XXPE', 'x')$q$, 'ERP-ORG-008');
-INSERT INTO profit_centre (pc_id, tenant_id, segment_id, product_segment_id, plant_id, code, name) VALUES
- ('e9000000-0000-0000-0000-000000000001', current_tenant(), 'd9000000-0000-0000-0000-000000000001', 'd9000000-0000-0000-0000-000000000003', 'c9100000-0000-0000-0000-000000000001', '01XYPE', 'Crushing - edible oil'),
- ('e9000000-0000-0000-0000-000000000002', current_tenant(), 'd9000000-0000-0000-0000-000000000002', 'd9000000-0000-0000-0000-000000000003', 'c9100000-0000-0000-0000-000000000002', '02XYKE', 'Packaging - edible oil');
+  $q$INSERT INTO erp.profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name, description)
+     VALUES (erp.current_tenant(), 'd9000000-0000-0000-0000-000000000001', 'd9000000-0000-0000-0000-000000000003', 'c9100000-0000-0000-0000-000000000001', 'XXPE', 'x', 'Test definition')$q$, 'ERP-ORG-008');
+INSERT INTO profit_centre (pc_id, tenant_id, segment_id, product_segment_id, plant_id, code, name, description) VALUES
+ ('e9000000-0000-0000-0000-000000000001', current_tenant(), 'd9000000-0000-0000-0000-000000000001', 'd9000000-0000-0000-0000-000000000003', 'c9100000-0000-0000-0000-000000000001', '01XYPE', 'Crushing - edible oil', 'Test definition'),
+ ('e9000000-0000-0000-0000-000000000002', current_tenant(), 'd9000000-0000-0000-0000-000000000002', 'd9000000-0000-0000-0000-000000000003', 'c9100000-0000-0000-0000-000000000002', '02XYKE', 'Packaging - edible oil', 'Test definition');
 SELECT pg_temp.check('Plant PC assigned to the plant''s LE automatically',
   (SELECT array_agg(le_id) FROM profit_centre_le WHERE pc_id = 'e9000000-0000-0000-0000-000000000001') = ARRAY[:LE::uuid], 'one LE');
 SELECT pg_temp.expect_error('Plant PC cannot be used in another LE',
@@ -81,11 +81,11 @@ SELECT pg_temp.expect_error('CC code must be PC + letter + two digits',
   format($q$INSERT INTO erp.cost_centre (tenant_id, le_id, pc_id, code, name) VALUES (erp.current_tenant(), %L, 'e9000000-0000-0000-0000-000000000001', 'ADMIN', 'x')$q$, :LE), 'ERP-ORG-011');
 SELECT pg_temp.expect_error('CC department must be in the catalogue',
   format($q$INSERT INTO erp.cost_centre (tenant_id, le_id, pc_id, code, name) VALUES (erp.current_tenant(), %L, 'e9000000-0000-0000-0000-000000000001', '01XYPEZ01', 'x')$q$, :LE), 'ERP-ORG-012');
-INSERT INTO cc_template (tenant_id, letter, num, name, unit_segments) VALUES
- (current_tenant(), 'A', '01', 'General admin', NULL),
- (current_tenant(), 'A', '02', 'Security', NULL),
- (current_tenant(), 'D', '01', 'Accounts', NULL),
- (current_tenant(), 'K', '01', 'Packing line', ARRAY['K']);
+INSERT INTO cc_template (tenant_id, letter, num, name, unit_segments, description) VALUES
+ (current_tenant(), 'A', '01', 'General admin', NULL, 'Test definition'),
+ (current_tenant(), 'A', '02', 'Security', NULL, 'Test definition'),
+ (current_tenant(), 'D', '01', 'Accounts', NULL, 'Test definition'),
+ (current_tenant(), 'K', '01', 'Packing line', ARRAY['K'], 'Test definition');
 INSERT INTO cost_centre (tenant_id, le_id, pc_id, code, name) VALUES (current_tenant(), :LE, 'e9000000-0000-0000-0000-000000000001', '01XYPEA01', 'General admin');
 SELECT pg_temp.check('CC department and number derived from code',
   (SELECT dept_letter || template_num FROM cost_centre WHERE code = '01XYPEA01') = 'A01', 'A01');

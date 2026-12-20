@@ -44,11 +44,13 @@ describe('Organisation structure and cost centre catalogue', () => {
   it('lists the default departments and lets master-data owners add templates', async () => {
     const cat = await http().get('/api/v1/org/cc-catalogue').set(as(U.maker)).expect(200);
     expect(cat.body.departments).toHaveLength(12);
-    await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.maker)).send({ letter: 'A', num: '01', name: 'General admin' }).expect(403);
+    await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.maker)).send({ letter: 'A', num: '01', name: 'General admin', description: 'Office running costs' }).expect(403);
     await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'A', num: '1', name: 'x' }).expect(400);
     await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'A', num: '09', name: 'Visitors lounge', description: 'Guest and visitor facilities', plantFunctions: ['HOF'] }).expect(201);
-    await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'D', num: '09', name: 'Plant accounts', unitSegments: ['P'] }).expect(201);
-    await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'J', num: '09', name: 'Trade marketing', unitSegments: ['T'] }).expect(201);
+    await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'D', num: '09', name: 'Plant accounts', description: 'Accounts kept at the plant', unitSegments: ['P'] }).expect(201);
+    await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'J', num: '09', name: 'Trade marketing', description: 'Trade promotion for traded goods', unitSegments: ['T'] }).expect(201);
+    const noDef = await http().post('/api/v1/org/cc-catalogue/templates').set(as(U.fc)).send({ letter: 'J', num: '08', name: 'No definition' }).expect(400);
+    expect(JSON.stringify(noDef.body)).toMatch(/definition is required/);
   });
 
   it('suggests cost centres from the plant function and departments, and creates a chosen subset', async () => {

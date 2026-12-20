@@ -9,6 +9,11 @@ import { MaterialTypes, Materials } from './materials'
 import { screenInfo } from './screenInfo'
 import './styles.css'
 
+// role codes to the names people use (the database holds the same names on role)
+const ROLE_NAMES = { erp_controller: 'ERP Controller', mdm_manager: 'ERP MDM Manager', finance_controller: 'Finance Controller',
+  finance_manager: 'Finance Manager', super_admin: 'Super Admin', accountant_direct: 'Accountant (posts directly)' }
+const roleLabel = (codes) => (codes || '').split(/,\s*/).filter(Boolean).map((c) => ROLE_NAMES[c] || c.replaceAll('_', ' ')).join(', ')
+
 // SAP continuity (BRD §2.8.2): T-codes typed in global search open the matching screen.
 export const TCODES = {
   FB50: { to: '#/journal/new', label: 'Enter G/L journal' },
@@ -74,7 +79,7 @@ function SignIn({ onSignIn }) {
           {users.map((u) => (
             <button key={u.user_id} className="user-pick" onClick={() => onSignIn({ tenantId, userId: u.user_id })}>
               <strong>{u.display_name}</strong>
-              <span>{u.roles?.replaceAll('_', ' ')}</span>
+              <span>{roleLabel(u.roles)}</span>
             </button>
           ))}
           {!users.length && !error && <p className="muted">No users found for this tenant.</p>}
@@ -98,7 +103,7 @@ function DevUserSwitch({ session, onSwitch }) {
     <label className="dev-switch" title="Dev sign-in: switch test user to review the same screen with another role">
       <span>Signed in as</span>
       <select value={session.userId} onChange={(e) => onSwitch(e.target.value)} aria-label="Switch test user">
-        {users.map((u) => <option key={u.user_id} value={u.user_id}>{u.display_name} · {u.roles?.replaceAll('_', ' ')}</option>)}
+        {users.map((u) => <option key={u.user_id} value={u.user_id}>{u.display_name} · {roleLabel(u.roles)}</option>)}
       </select>
     </label>
   )
@@ -232,7 +237,7 @@ export default function App() {
             {DEV_TOOLS && mode === 'dev' && session && <DevUserSwitch session={session} onSwitch={switchUser} />}
             <div className="who">
               <strong>{me.display_name}</strong>
-              <span>{rolesHere.map((r) => r.replaceAll('_', ' ')).join(', ') || 'no role in this LE'}</span>
+              <span>{rolesHere.map((r) => roleLabel(r)).join(', ') || 'no role in this LE'}</span>
             </div>
             <button className="btn ghost" onClick={signOut}>Sign out</button>
           </div>

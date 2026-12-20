@@ -43,8 +43,10 @@ SELECT pg_temp.check('A typed name is replaced by the catalogue name', (SELECT n
 UPDATE cc_template SET name = 'Taxation', description = 'GST, TDS and income tax.' WHERE letter = 'D' AND num = '02';
 SELECT pg_temp.check('Renaming the catalogue entry renames its allocations',
   (SELECT name = 'Taxation' AND description = 'GST, TDS and income tax.' FROM cost_centre WHERE code = '01XZPED02'), 'renamed');
-SELECT pg_temp.expect_error('An allocated catalogue entry cannot be deleted',
-  $$DELETE FROM erp.cc_template WHERE letter = 'D' AND num = '02'$$, 'cost_centre_catalogue_fk');
+SELECT pg_temp.check('An allocated catalogue entry cannot be deleted: it is blocked by its allocation',
+  (SELECT codes FROM org_impact('catalogue_entry', 'D02', 'delete') WHERE effect = 'blocks') = '01XZPED02', '01XZPED02');
+SELECT pg_temp.expect_error('...and the app login cannot delete catalogue entries directly (0018)',
+  $$DELETE FROM erp.cc_template WHERE letter = 'D' AND num = '02'$$, 'permission denied');
 SELECT pg_temp.check('Audit chain intact', verify_audit_chain(current_tenant()) IS NULL, (SELECT count(*) || ' events' FROM audit_event));
 RESET ROLE;
 \echo

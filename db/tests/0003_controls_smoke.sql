@@ -43,7 +43,7 @@ SELECT set_config('app.tenant_id', 'a0000000-0000-0000-0000-000000000001', false
 \set ADMIN '''30000000-0000-0000-0000-000000000005'''
 
 -- ---------------------------------------------------------------- roles, currency, SoD
-SELECT pg_temp.check('Default roles seeded for the tenant', (SELECT count(*) FROM role) = 7, (SELECT string_agg(code, ',' ORDER BY code) FROM role));
+SELECT pg_temp.check('Default roles seeded for the tenant', (SELECT count(*) FROM role) = 9, (SELECT string_agg(code, ',' ORDER BY code) FROM role));
 SELECT pg_temp.check('Group currency is INR', (SELECT group_currency FROM tenant) = 'INR', 'tenant currency');
 SELECT pg_temp.check('Finance Manager needs a second factor', user_needs_mfa(:FM::uuid) AND NOT user_needs_mfa(:MAKER::uuid), 'mfa by sensitive permission');
 SELECT pg_temp.expect_error('SoD blocks user.manage + journal.approve',

@@ -9,6 +9,7 @@ import { mailerFromEnv } from './mail';
 import { AdminController } from './admin.controller';
 import { MigrationController } from './migration.controller';
 import { OrgController } from './org.controller';
+import { MdmController } from './mdm.controller';
 import { OrgAdminController } from './org-admin.controller';
 import { MaterialsController } from './materials.controller';
 import { ErrorFilter } from './errors';
@@ -31,7 +32,7 @@ class HealthController {
 }
 
 @Module({
-  controllers: [HealthController, AuthController, AdminUsersController, AdminController, MigrationController, SessionController, DevController, LedgerController, JournalsController, OrgController, OrgAdminController, MaterialsController],
+  controllers: [HealthController, AuthController, AdminUsersController, AdminController, MigrationController, SessionController, DevController, LedgerController, JournalsController, OrgController, OrgAdminController, MaterialsController, MdmController],
   providers: [Db, { provide: 'MAILER', useFactory: mailerFromEnv }],
 })
 export class AppModule {}

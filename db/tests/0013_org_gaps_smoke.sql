@@ -29,8 +29,10 @@ SELECT pg_temp.check('Coverage lists the departments covered',
 UPDATE cost_centre SET blocked = true WHERE code IN ('02UVACD01', '02UVACE01', '02UVACO01');
 SELECT pg_temp.expect_error('The last active cost centre cannot be deactivated',
   $$UPDATE erp.cost_centre SET blocked = true WHERE code = '02UVACA01'$$, 'ERP-ORG-038');
+RESET ROLE; SET ROLE erp_system;      -- deletes run as erp_system, inside an approved request (0018)
 SELECT pg_temp.expect_error('The last active cost centre cannot be deleted',
   $$DELETE FROM erp.cost_centre WHERE code = '02UVACA01'$$, 'ERP-ORG-038');
+RESET ROLE; SET ROLE erp_app;
 UPDATE cost_centre SET blocked = true WHERE code = '02XZKEH02';
 SELECT pg_temp.check('Another cost centre of a covered profit centre can be deactivated',
   (SELECT blocked FROM cost_centre WHERE code = '02XZKEH02'), 'deactivated');

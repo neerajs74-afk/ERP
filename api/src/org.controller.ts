@@ -10,7 +10,7 @@ const TemplateIn = z.object({
   name: z.string().min(2).max(80),
   unitSegments: z.array(z.string().min(1).max(8)).max(20).nullable().optional(),
   plantFunctions: z.array(z.enum(['ROF', 'COF', 'PPL', 'PKG', 'CNF', 'TRD', 'ISD', 'HOF'])).max(8).nullable().optional(),
-  description: z.string().max(400).nullable().optional(),
+  description: z.string({ error: 'a definition is required (at least 3 characters)' }).trim().min(3, 'a definition is required (at least 3 characters)').max(400),
   plants: z.array(z.string().min(2).max(12)).max(200).optional(),     // plant-specific entry; [] = every plant
   active: z.boolean().optional(),
 });

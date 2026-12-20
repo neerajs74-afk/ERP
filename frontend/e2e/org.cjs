@@ -46,10 +46,33 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await panel.getByRole('button', { name: 'Save' }).click(); await saved('NEWL saved.');
   await row.getByRole('button', { name: 'Deactivate' }).click(); await saved('NEWL deactivated.');
   log('NEWL status:', await row.locator('.status').innerText());
+  // change history: who changed what, when
+  await row.getByRole('button', { name: 'History' }).click();
+  await page.getByRole('dialog').locator('tbody tr').first().waitFor();
+  const hrows = (await page.getByRole('dialog').locator('tbody tr').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+  log('NEWL history:', hrows.length, 'rows; e.g.', hrows.filter((t) => /legal name|name|active/.test(t)).slice(0, 2).join(' | '));
+  if (!hrows.some((t) => /New Entity Limited/.test(t))) { console.error('ASSERT FAILED: name change not in history'); process.exit(1); }
+  await page.screenshot({ path: `${SHOTS}/org-1d-history.png`, fullPage: true });
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  // deletion is a request by the ERP MDM Manager, approved by the ERP Controller
+  const sw = page.locator('select[aria-label="Switch test user"]');
+  const switchTo = async (name) => { await sw.selectOption(await sw.locator('option', { hasText: name }).getAttribute('value')); await page.waitForSelector(`.who strong:has-text("${name}")`); await page.waitForSelector('.tabs') }
+  await switchTo('Meera MDM Manager'); await tab('Legal entities');
   await row.getByRole('button', { name: 'Delete' }).click();
   const dlg = page.getByRole('dialog');
-  log('delete NEWL:', (await dlg.innerText()).replace(/\s+/g, ' ').slice(0, 160));
-  await dlg.getByRole('button', { name: /^Delete/ }).click(); await saved('NEWL deleted.');
+  log('delete NEWL:', (await dlg.innerText()).replace(/\s+/g, ' ').slice(0, 200));
+  await dlg.locator('textarea').fill('Set up by mistake during testing');
+  await dlg.getByRole('button', { name: /^Request deletion/ }).click(); await page.waitForSelector('.alert.ok:has-text("Deletion request")');
+  log('request:', await page.locator('.alert.ok').innerText());
+  await switchTo('Rohan ERP Controller'); await page.getByRole('tab', { name: /Governance/ }).click();
+  const rq = page.locator('tr', { hasText: 'NEWL' }).first();
+  log('waiting request:', (await rq.innerText()).replace(/\s+/g, ' ').slice(0, 160));
+  await page.screenshot({ path: `${SHOTS}/org-1c-governance.png`, fullPage: true });
+  await rq.getByRole('button', { name: 'Approve' }).click(); await page.waitForSelector('.alert.ok:has-text("NEWL deleted")');
+  log('approved:', await page.locator('.alert.ok').innerText());
+  await switchTo('Farhan Controller'); await tab('Legal entities');
+  if (await page.locator('tr', { hasText: 'NEWL' }).count()) { console.error('ASSERT FAILED: NEWL still listed'); process.exit(1); }
+
   const xyz = page.locator('tr', { has: page.locator('a', { hasText: 'XYZL' }) }).first();
   await xyz.getByRole('button', { name: 'Delete' }).click();
   await page.waitForSelector('[role=dialog] >> text=Not yet: roll these back first.');
@@ -77,6 +100,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await addrField('Plant address', 'PIN').fill('560058');
   await byLabel(panel.locator('fieldset', { hasText: 'Primary profit centre' }), 'Segment').selectOption('K');
   await byLabel(panel.locator('fieldset', { hasText: 'Primary profit centre' }), 'Product group').selectOption('F');
+  await byLabel(panel.locator('fieldset', { hasText: 'Primary profit centre' }), 'Definition of this profit centre').fill('Carrying and forwarding of FMCG goods at Bengaluru');
   log('profit centre preview:', await panel.locator('fieldset', { hasText: 'Primary profit centre' }).locator('b.mono').innerText());
   await page.screenshot({ path: `${SHOTS}/org-3-plant.png`, fullPage: true });
   await panel.getByRole('button', { name: 'Save' }).click(); await saved('Plant 04XZ added. Profit centre 04XZKF.');
@@ -98,11 +122,10 @@ fs.mkdirSync(SHOTS, { recursive: true });
   log('profit centre in use:', (await page.getByRole('dialog').locator('.impact-list').innerText()).replace(/\s+/g, ' '));
   await page.screenshot({ path: `${SHOTS}/org-2-pc.png`, fullPage: true });
 
-  // read-only for the maker
-  const sw = page.locator('select[aria-label="Switch test user"]');
+  // read-only for the maker (History stays visible to everyone)
   await sw.selectOption(await sw.locator('option', { hasText: 'Asha Maker' }).getAttribute('value'));
   await page.waitForSelector('.who strong:has-text("Asha Maker")'); await page.waitForSelector('.tabs');
-  log('maker: add buttons', await page.locator('.tab-actions button').count(), '| row actions', await page.locator('.row-actions button').count());
+  log('maker: add buttons', await page.locator('.tab-actions button').count(), '| row actions', await page.locator('.row-actions button:not(:has-text("History"))').count(), '| history links', await page.locator('.row-actions button:has-text("History")').count());
 
   log('page errors:', errors.length ? errors : 'none');
   await browser.close();

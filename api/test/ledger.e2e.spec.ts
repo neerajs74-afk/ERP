@@ -202,6 +202,6 @@ describe('Session and lookups', () => {
   });
   it('dev user list is tenant-scoped', async () => {
     const u = await http().get(`/api/v1/dev/users?tenant=${T}`).expect(200);
-    expect(u.body.length).toBe(5);
+    expect(u.body.length).toBe(7);   // incl. ERP MDM Manager and ERP Controller
   });
 });

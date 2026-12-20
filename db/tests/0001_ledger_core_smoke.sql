@@ -34,12 +34,12 @@ INSERT INTO business_place (bplace_id, tenant_id, le_id, code, gstin, name) VALU
  ('c0000000-0000-0000-0000-000000000002','a0000000-0000-0000-0000-000000000001','b0000000-0000-0000-0000-000000000002','UVW-GJ','24UVWPL5678D1Z2','UVW Rajkot');
 INSERT INTO plant (plant_id, tenant_id, le_id, bplace_id, code, name, function) VALUES
  ('c1000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','b0000000-0000-0000-0000-000000000001','c0000000-0000-0000-0000-000000000001','01XZ','Mathura plant','COF');
-INSERT INTO segment (segment_id, tenant_id, code, name, kind) VALUES
- ('d0000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','P','Production & Processing','unit'),
- ('d0000000-0000-0000-0000-000000000011','a0000000-0000-0000-0000-000000000001','E','Edible oil','product');
-INSERT INTO profit_centre (pc_id, tenant_id, segment_id, product_segment_id, plant_id, code, name) VALUES
- ('e0000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','d0000000-0000-0000-0000-000000000001','d0000000-0000-0000-0000-000000000011','c1000000-0000-0000-0000-000000000001','01XZPE','Production - Edible Oil');
-INSERT INTO cc_template (tenant_id, letter, num, name) VALUES ('a0000000-0000-0000-0000-000000000001', 'A', '01', 'Admin');
+INSERT INTO segment (segment_id, tenant_id, code, name, kind, description) VALUES
+ ('d0000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','P','Production & Processing','unit', 'Test definition'),
+ ('d0000000-0000-0000-0000-000000000011','a0000000-0000-0000-0000-000000000001','E','Edible oil','product', 'Test definition');
+INSERT INTO profit_centre (pc_id, tenant_id, segment_id, product_segment_id, plant_id, code, name, description) VALUES
+ ('e0000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','d0000000-0000-0000-0000-000000000001','d0000000-0000-0000-0000-000000000011','c1000000-0000-0000-0000-000000000001','01XZPE','Production - Edible Oil', 'Test definition');
+INSERT INTO cc_template (tenant_id, letter, num, name, description) VALUES ('a0000000-0000-0000-0000-000000000001', 'A', '01', 'Admin', 'Test definition');
 INSERT INTO cost_centre (cc_id, tenant_id, le_id, pc_id, code, name) VALUES
  ('f0000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','b0000000-0000-0000-0000-000000000001','e0000000-0000-0000-0000-000000000001','01XZPEA01','Admin');
 
@@ -202,7 +202,7 @@ INSERT INTO legal_entity (le_id, tenant_id, code, short_code, name, pan, indepen
 SELECT pg_temp.check('Independent rollout uses standard series',
   next_doc_number('a0000000-0000-0000-0000-000000000002','b0000000-0000-0000-0000-000000000009',2026::smallint,'JV') = 'JV/2026-27/000001', 'standard series');
 SELECT pg_temp.expect_error('Cannot write into another tenant',
-  $q$INSERT INTO erp.segment (tenant_id, code, name) VALUES ('a0000000-0000-0000-0000-000000000001', 'X', 'x')$q$, 'row-level security');
+  $q$INSERT INTO erp.segment (tenant_id, code, name, description) VALUES ('a0000000-0000-0000-0000-000000000001', 'X', 'x', 'Test definition')$q$, 'row-level security');
 
 RESET ROLE;
 \echo

@@ -63,13 +63,18 @@ const PlantIn = z.object({
   departments: z.array(z.string().regex(/^[A-Z]$/)).max(26).optional(),  // departments the plant has
   segment: z.string().regex(/^[A-Z]$/).optional().nullable(),             // profit centre the plant adopts
   productGroup: z.string().regex(/^[A-Z]$/).optional().nullable(),
+  pcDescription: z.string().trim().max(300).optional().nullable(),        // definition of the profit centre it adopts
 });
 const SegmentIn = z.object({
-  code: z.string().regex(/^[A-Z]$/, 'one capital letter'), name: z.string().min(2).max(60), description: opt(z.string().max(300)),
+  code: z.string().regex(/^[A-Z]$/, 'one capital letter'), name: z.string().min(2).max(60), description: z.string({ error: 'a definition is required (at least 3 characters)' }).trim().min(3, 'a definition is required (at least 3 characters)').max(300),
 });
+const Validity = {
+  validFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), validTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  renew: z.enum(['none', 'monthly', 'quarterly', 'yearly']).optional(),
+};
 const PcIn = z.object({
   plant: z.string(), segment: z.string().regex(/^[A-Z]$/), productGroup: z.string().regex(/^[A-Z]$/),
-  name: z.string().min(2).max(80), description: opt(z.string().max(300)),
+  name: z.string().min(2).max(80), description: z.string({ error: 'a definition is required (at least 3 characters)' }).trim().min(3, 'a definition is required (at least 3 characters)').max(300), ...Validity,
 });
 const CcIn = z.object({
   profitCentre: z.string(),
@@ -77,7 +82,8 @@ const CcIn = z.object({
   department: z.string().regex(/^[A-Z]$/).optional(), num: z.string().regex(/^[0-9]{2}$/).optional(),   // one entry, older form
 }).refine((x) => x.entries || (x.department && x.num), { message: 'choose the catalogue entries to allocate' });
 const ActiveIn = z.object({ active: z.boolean(), withChildren: z.boolean().optional() });   // withChildren: confirm the roll-down
-const DeptIn = z.object({ letter: z.string().regex(/^[A-Z]$/, 'one capital letter'), name: z.string().min(2).max(60), description: z.string().max(400).optional().nullable() });
+const DeptIn = z.object({ letter: z.string().regex(/^[A-Z]$/, 'one capital letter'), name: z.string().min(2).max(60), description: z.string({ error: 'a definition is required (at least 3 characters)' }).trim().min(3, 'a definition is required (at least 3 characters)').max(400) });
+const ValidityIn = z.object(Validity);
 
 async function requireMaster(c: PoolClient) {
   if (!(await c.query(`SELECT user_can_any_le(current_app_user(), 'master.manage') AS ok`)).rows[0].ok) {
@@ -102,33 +108,21 @@ async function saveAddress(c: PoolClient, id: string | null, a: Address | null |
 }
 
 /** Delete, turning a foreign-key refusal into "in use; deactivate instead". */
-/** Standing rule: nothing is deleted while child entries depend on it; they are listed so they can be rolled back first. */
-async function blockers(c: PoolClient, object: string, code: string) {
-  return (await c.query(`SELECT kind, n, codes, effect FROM org_impact($1, $2, 'delete') WHERE effect = 'blocks'`, [object, code])).rows;
-}
-
-async function safeDelete(c: PoolClient, what: string, sql: string, args: unknown[], impact?: [string, string]) {
-  if (impact) {
-    const b = await blockers(c, impact[0], impact[1]);
-    if (b.length) {
-      throw new UnprocessableEntityException({ code: 'ERP-ORG-030',
-        message: `${what} cannot be deleted while it has ${b.map((x) => `${x.n} ${x.kind}${x.codes ? ` (${x.codes})` : ''}`).join('; ')}. Roll those back first, or deactivate it instead`,
-        blockers: b });
-    }
+/**
+ * Deletion of master data is a request: the ERP MDM Manager raises it with a reason, the ERP Controller approves it
+ * (decision 20 Dec 2026). Child entries must be rolled back first; the request is refused while they exist.
+ */
+const DeleteIn = z.object({ reason: z.string().trim().min(5, 'give a reason (at least 5 characters)') });
+async function requestDelete(c: PoolClient, recordType: string, code: string, body: unknown) {
+  const { reason } = DeleteIn.parse(body ?? {});
+  const b = (await c.query(`SELECT kind, n, codes FROM org_impact($1, $2, 'delete') WHERE effect = 'blocks'`, [recordType, code])).rows;
+  if (b.length) {
+    throw new UnprocessableEntityException({ code: 'ERP-ORG-030',
+      message: `${code} cannot be deleted while it has ${b.map((x: any) => `${x.n} ${x.kind}${x.codes ? ` (${x.codes})` : ''}`).join('; ')}. Roll those back first, or deactivate it instead`,
+      blockers: b });
   }
-  await c.query('SAVEPOINT del');
-  try {
-    const r = await c.query(sql, args);
-    if (!r.rowCount) throw new NotFoundException({ code: 'ERP-ORG-031', message: `${what} not found` });
-    await c.query('RELEASE SAVEPOINT del');
-  } catch (e: any) {
-    await c.query('ROLLBACK TO SAVEPOINT del');
-    if (e.code === '23503') {
-      const by = String(e.detail ?? '').match(/table "(\w+)"/)?.[1]?.replaceAll('_', ' ') ?? 'other records';
-      throw new UnprocessableEntityException({ code: 'ERP-ORG-030', message: `${what} is in use (${by}); deactivate it instead` });
-    }
-    throw e;
-  }
+  const r = (await c.query(`SELECT * FROM request_md_change($1, $2, 'delete', $3)`, [recordType, code, reason])).rows[0];
+  return { requested: true, request: { id: r.request_id, no: Number(r.request_no), recordType, code, status: r.status } };
 }
 
 const addrSql = (alias: string) => `CASE WHEN ${alias}.address_id IS NULL THEN NULL ELSE jsonb_build_object(
@@ -193,7 +187,7 @@ export class OrgAdminController {
         segments: await q(`SELECT s.code, s.name, s.kind::text AS kind, s.description, s.active,
                                   (SELECT count(*)::int FROM profit_centre p WHERE p.segment_id = s.segment_id OR p.product_segment_id = s.segment_id) AS profit_centres
                              FROM segment s ORDER BY s.kind, s.code`),
-        profitCentres: await q(`SELECT pc.code, pc.name, pc.description, NOT pc.blocked AS active, pc.is_primary, u.code AS segment, g.code AS product_group,
+        profitCentres: await q(`SELECT pc.code, pc.name, pc.description, NOT pc.blocked AS active, pc.is_primary, pc.valid_from::text, pc.valid_to::text, pc.renew, u.code AS segment, g.code AS product_group,
                                        pl.code AS plant, e.code AS le,
                                        (SELECT count(*)::int FROM cost_centre cc WHERE cc.pc_id = pc.pc_id) AS cost_centres,
                                        EXISTS (SELECT 1 FROM journal_line l WHERE l.pc_id = pc.pc_id) AS has_postings
@@ -206,7 +200,7 @@ export class OrgAdminController {
                                      (SELECT count(*)::int FROM cost_centre c WHERE c.tenant_id = d.tenant_id AND c.dept_letter = d.letter) AS cost_centres,
                                      (SELECT count(*)::int FROM plant_department p WHERE p.tenant_id = d.tenant_id AND p.letter = d.letter) AS plants
                                 FROM cc_department d ORDER BY d.sort_order, d.letter`),
-        costCentres: await q(`SELECT cc.code, cc.name, cc.description, NOT cc.blocked AS active, cc.dept_letter, d.name AS department, pc.code AS profit_centre,
+        costCentres: await q(`SELECT cc.code, cc.name, cc.description, NOT cc.blocked AS active, cc.valid_from::text, cc.valid_to::text, cc.renew, cc.dept_letter, d.name AS department, pc.code AS profit_centre,
                                      EXISTS (SELECT 1 FROM journal_line l WHERE l.cc_id = cc.cc_id) AS has_postings
                                 FROM cost_centre cc JOIN profit_centre pc ON pc.pc_id = cc.pc_id
                                 LEFT JOIN cc_department d ON d.tenant_id = cc.tenant_id AND d.letter = cc.dept_letter ORDER BY cc.code`),
@@ -280,15 +274,10 @@ export class OrgAdminController {
   }
 
   @Delete('legal-entities/:code')
-  deleteLe(@Ctx() ctx: RequestContext, @Param('code') code: string) {
-    return this.db.withContext(ctx, async (c) => {
-      await requireMaster(c);
-      const le = (await c.query(`SELECT le_id FROM legal_entity WHERE code = $1`, [code])).rows[0];
-      if (!le) throw new NotFoundException({ code: 'ERP-ORG-031', message: `legal entity ${code} not found` });
-      await c.query(`SELECT delete_legal_entity($1)`, [le.le_id]);
-      return { code, deleted: true };
-    });
+  deleteLe(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    return this.db.withContext(ctx, (c) => requestDelete(c, 'legal_entity', code, body));
   }
+
 
   // ---------------------------------------------------------------- business places (GSTINs)
   @Post('business-places')
@@ -321,17 +310,14 @@ export class OrgAdminController {
   }
 
   @Delete('business-places/:code')
-  deleteBplace(@Ctx() ctx: RequestContext, @Param('code') code: string) {
-    return this.db.withContext(ctx, async (c) => {
-      await requireMaster(c);
-      await safeDelete(c, `GSTIN ${code}`, `DELETE FROM business_place WHERE code = $1`, [code], ['business_place', code]);
-      return { code, deleted: true };
-    });
+  deleteBplace(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    return this.db.withContext(ctx, (c) => requestDelete(c, 'business_place', code, body));
   }
+
 
   // ---------------------------------------------------------------- plants (and the profit centre each adopts)
   /** Create or change the plant's profit centre: plant + segment + product group. */
-  private async adoptPc(c: PoolClient, plantId: string, segment?: string | null, productGroup?: string | null) {
+  private async adoptPc(c: PoolClient, plantId: string, segment?: string | null, productGroup?: string | null, description?: string | null) {
     if (!segment && !productGroup) return null;
     if (!segment || !productGroup) {
       throw new UnprocessableEntityException({ code: 'ERP-ORG-032', message: 'choose both a segment and a product group for the plant\'s profit centre' });
@@ -344,6 +330,7 @@ export class OrgAdminController {
     if (!parts) throw new NotFoundException({ code: 'ERP-ORG-031', message: 'segment or product group not found' });
     const code = parts.plant + segment + productGroup;
     const name = `${parts.plant_name} - ${parts.u_name.toLowerCase()}, ${parts.g_name.toLowerCase()}`.slice(0, 80);
+    const definition = description?.trim() || `${parts.u_name} of ${parts.g_name.toLowerCase()} at ${parts.plant_name}.`;
     // the plant form sets the plant's primary profit centre; further lines of business are added as profit centres
     const same = (await c.query(`SELECT pc_id, is_primary FROM profit_centre WHERE plant_id = $1 AND code = $2`, [plantId, code])).rows[0];
     if (same) {
@@ -352,11 +339,11 @@ export class OrgAdminController {
     }
     const cur = (await c.query(`SELECT pc_id, code FROM profit_centre WHERE plant_id = $1 AND is_primary`, [plantId])).rows[0];
     if (!cur) {
-      await c.query(`INSERT INTO profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name)
-                     VALUES (current_tenant(), $1, $2, $3, $4, $5)`, [parts.u, parts.g, plantId, code, name]);
+      await c.query(`INSERT INTO profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name, description)
+                     VALUES (current_tenant(), $1, $2, $3, $4, $5, $6)`, [parts.u, parts.g, plantId, code, name, definition]);
     } else if (cur.code !== code) {
-      await c.query(`UPDATE profit_centre SET segment_id = $2, product_segment_id = $3, code = $4, name = $5 WHERE pc_id = $1`,
-        [cur.pc_id, parts.u, parts.g, code, name]);
+      await c.query(`UPDATE profit_centre SET segment_id = $2, product_segment_id = $3, code = $4, name = $5, description = $6 WHERE pc_id = $1`,
+        [cur.pc_id, parts.u, parts.g, code, name, definition]);
     }
     return code;
   }
@@ -382,14 +369,14 @@ export class OrgAdminController {
         [p.le, p.businessPlace, p.number, p.name, p.function ?? null, addr ?? null, p.contactName, p.contactPhone])).rows[0];
       if (!row) throw new NotFoundException({ code: 'ERP-ORG-031', message: `GSTIN ${p.businessPlace} of ${p.le} not found` });
       await this.saveDepartments(c, row.plant_id, p.departments);
-      const profitCentre = await this.adoptPc(c, row.plant_id, p.segment, p.productGroup);
+      const profitCentre = await this.adoptPc(c, row.plant_id, p.segment, p.productGroup, p.pcDescription);
       return { code: row.code, profitCentre };
     });
   }
 
   @Put('plants/:code')
   changePlant(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
-    const p = PlantIn.pick({ name: true, function: true, address: true, contactName: true, contactPhone: true, segment: true, productGroup: true, departments: true }).parse(body);
+    const p = PlantIn.pick({ name: true, function: true, address: true, contactName: true, contactPhone: true, segment: true, productGroup: true, departments: true, pcDescription: true }).parse(body);
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
       const cur = (await c.query(`SELECT plant_id, address_id FROM plant WHERE code = $1`, [code])).rows[0];
@@ -399,19 +386,16 @@ export class OrgAdminController {
                             address_id = CASE WHEN $6::boolean THEN $7::uuid ELSE address_id END WHERE plant_id = $1`,
         [cur.plant_id, p.name, p.function ?? null, p.contactName, p.contactPhone, addr !== undefined, addr ?? null]);
       await this.saveDepartments(c, cur.plant_id, p.departments);
-      const profitCentre = await this.adoptPc(c, cur.plant_id, p.segment, p.productGroup);
+      const profitCentre = await this.adoptPc(c, cur.plant_id, p.segment, p.productGroup, p.pcDescription);
       return { code, profitCentre, saved: true };
     });
   }
 
   @Delete('plants/:code')
-  deletePlant(@Ctx() ctx: RequestContext, @Param('code') code: string) {
-    return this.db.withContext(ctx, async (c) => {
-      await requireMaster(c);
-      await safeDelete(c, `Plant ${code}`, `WITH t AS (DELETE FROM plant_department WHERE plant_id = (SELECT plant_id FROM plant WHERE code = $1)) DELETE FROM plant WHERE code = $1`, [code], ['plant', code]);
-      return { code, deleted: true };
-    });
+  deletePlant(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    return this.db.withContext(ctx, (c) => requestDelete(c, 'plant', code, body));
   }
+
 
   // ---------------------------------------------------------------- segments ('unit') and product groups ('product')
   @Post('segments/:kind')
@@ -436,14 +420,10 @@ export class OrgAdminController {
   }
 
   @Delete('segments/:kind/:code')
-  deleteSegment(@Ctx() ctx: RequestContext, @Param('kind') kind: string, @Param('code') code: string) {
-    const k = z.enum(['unit', 'product']).parse(kind);
-    return this.db.withContext(ctx, async (c) => {
-      await requireMaster(c);
-      await safeDelete(c, `${k === 'unit' ? 'Segment' : 'Product group'} ${code}`, `DELETE FROM segment WHERE kind = $1 AND code = $2`, [k, code], [k === 'unit' ? 'segment' : 'product_group', code]);
-      return { code, deleted: true };
-    });
+  deleteSegment(@Ctx() ctx: RequestContext, @Param('kind') kind: string, @Param('code') code: string, @Body() body: unknown) {
+    return this.db.withContext(ctx, (c) => requestDelete(c, z.enum(['unit', 'product']).parse(kind) === 'unit' ? 'segment' : 'product_group', code, body));
   }
+
 
   // ---------------------------------------------------------------- profit centres (plant + segment + product group)
   @Post('profit-centres')
@@ -452,11 +432,12 @@ export class OrgAdminController {
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
       return (await c.query(
-        `INSERT INTO profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name, description)
-         SELECT current_tenant(), u.segment_id, g.segment_id, pl.plant_id, pl.code || u.code || g.code, $4, $5
+        `INSERT INTO profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name, description, valid_from, valid_to, renew)
+         SELECT current_tenant(), u.segment_id, g.segment_id, pl.plant_id, pl.code || u.code || g.code, $4, $5,
+                coalesce($6::date, DATE '2000-04-01'), $7::date, coalesce($8, 'none')
            FROM plant pl, segment u, segment g
           WHERE pl.code = $1 AND u.kind = 'unit' AND u.code = $2 AND g.kind = 'product' AND g.code = $3 RETURNING code`,
-        [p.plant, p.segment, p.productGroup, p.name, p.description])).rows[0]
+        [p.plant, p.segment, p.productGroup, p.name, p.description, p.validFrom ?? null, p.validTo ?? null, p.renew ?? null])).rows[0]
         ?? (() => { throw new NotFoundException({ code: 'ERP-ORG-031', message: 'plant, segment or product group not found' }); })();
     });
   }
@@ -480,23 +461,22 @@ export class OrgAdminController {
       await requireMaster(c);
       const r = (await c.query(
         `UPDATE profit_centre pc SET segment_id = u.segment_id, product_segment_id = g.segment_id,
-                code = pl.code || u.code || g.code, name = $4, description = $5
+                code = pl.code || u.code || g.code, name = $4, description = $5,
+                valid_from = coalesce($6::date, pc.valid_from), valid_to = CASE WHEN $9 THEN $7::date ELSE pc.valid_to END, renew = coalesce($8, pc.renew)
            FROM plant pl, segment u, segment g
           WHERE pc.code = $1 AND pl.plant_id = pc.plant_id AND u.kind = 'unit' AND u.code = $2 AND g.kind = 'product' AND g.code = $3
-         RETURNING pc.code`, [code, p.segment, p.productGroup, p.name, p.description])).rows[0];
+         RETURNING pc.code`, [code, p.segment, p.productGroup, p.name, p.description, p.validFrom ?? null, p.validTo ?? null, p.renew ?? null,
+                              Object.prototype.hasOwnProperty.call(body ?? {}, 'validTo')])).rows[0];
       if (!r) throw new NotFoundException({ code: 'ERP-ORG-031', message: 'profit centre, segment or product group not found' });
       return { code: r.code, saved: true };
     });
   }
 
   @Delete('profit-centres/:code')
-  deletePc(@Ctx() ctx: RequestContext, @Param('code') code: string) {
-    return this.db.withContext(ctx, async (c) => {
-      await requireMaster(c);
-      await safeDelete(c, `Profit centre ${code}`, `DELETE FROM profit_centre WHERE code = $1`, [code], ['profit_centre', code]);
-      return { code, deleted: true };
-    });
+  deletePc(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    return this.db.withContext(ctx, (c) => requestDelete(c, 'profit_centre', code, body));
   }
+
 
   // ---------------------------------------------------------------- cost centres
   /** Allocate catalogue entries (dxx) to a profit centre. Name and definition come from the catalogue. */
@@ -519,14 +499,33 @@ export class OrgAdminController {
       message: `The name and definition of ${code} come from its catalogue entry; change the entry in the cost centre catalogue` });
   }
 
-  @Delete('cost-centres/:code')
-  deleteCc(@Ctx() ctx: RequestContext, @Param('code') code: string) {
+  /** Validity of a cost centre (its name and definition come from the catalogue). */
+  @Put('cost-centres/:code/validity')
+  ccValidity(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    const v = ValidityIn.parse(body);
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
-      await safeDelete(c, `Cost centre ${code}`, `DELETE FROM cost_centre WHERE code = $1`, [code], ['cost_centre', code]);
-      return { code, deleted: true };
+      const r = (await c.query(`UPDATE cost_centre SET valid_from = coalesce($2::date, valid_from),
+                                  valid_to = CASE WHEN $5 THEN $3::date ELSE valid_to END, renew = coalesce($4, renew)
+                                 WHERE code = $1 RETURNING code, valid_from, valid_to, renew`,
+        [code, v.validFrom ?? null, v.validTo ?? null, v.renew ?? null, Object.prototype.hasOwnProperty.call(body ?? {}, 'validTo')])).rows[0];
+      if (!r) throw new NotFoundException({ code: 'ERP-ORG-031', message: `cost centre ${code} not found` });
+      return r;
     });
   }
+
+  /** Roll over every validity that repeats (monthly / quarterly / yearly) so it covers the given date. */
+  @Post('validity/rollover')
+  rollover(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const { asOf } = z.object({ asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(body ?? {});
+    return this.db.withContext(ctx, async (c) => (await c.query(`SELECT * FROM rollover_validity(coalesce($1::date, current_date))`, [asOf ?? null])).rows);
+  }
+
+  @Delete('cost-centres/:code')
+  deleteCc(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    return this.db.withContext(ctx, (c) => requestDelete(c, 'cost_centre', code, body));
+  }
+
 
   // ---------------------------------------------------------------- departments (group list, per-LE availability)
   @Post('departments')
@@ -577,14 +576,10 @@ export class OrgAdminController {
   }
 
   @Delete('departments/:letter')
-  deleteDept(@Ctx() ctx: RequestContext, @Param('letter') letter: string) {
-    return this.db.withContext(ctx, async (c) => {
-      await requireMaster(c);
-      await safeDelete(c, `Department ${letter}`,
-        `WITH x AS (DELETE FROM le_department WHERE letter = $1) DELETE FROM cc_department WHERE letter = $1`, [letter], ['department', letter]);
-      return { letter, deleted: true };
-    });
+  deleteDept(@Ctx() ctx: RequestContext, @Param('letter') letter: string, @Body() body: unknown) {
+    return this.db.withContext(ctx, (c) => requestDelete(c, 'department', letter, body));
   }
+
 
   // ---------------------------------------------------------------- activate / deactivate (any object)
   /** What a delete or deactivation of this record touches: blockers to roll back first, and what goes with it. */

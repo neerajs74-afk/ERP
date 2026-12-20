@@ -344,3 +344,7 @@ ul.tree .node-issues { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; mar
 .impact-list { margin: 6px 0 10px; padding: 0; list-style: none; }
 .impact-list li { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; }
 .btn.primary.danger { background: #d92d20; border-color: #b42318; color: #fff; }
+.decide { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.decide input { width: 170px; }
+tr.same-event td { border-top-color: transparent; }
+.hist-val { max-width: 260px; overflow-wrap: anywhere; }

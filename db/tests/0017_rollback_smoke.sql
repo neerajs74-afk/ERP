@@ -33,10 +33,14 @@ SELECT pg_temp.check('A segment is blocked by the profit centres that use it',
   (SELECT codes FROM org_impact('segment', 'T', 'delete')) = '01UVTA, 01XZTA', (SELECT codes FROM org_impact('segment', 'T', 'delete')));
 
 -- delete refused while children exist
+SELECT set_config('app.user_id', '30000000-0000-0000-0000-000000000006', false);   -- ERP MDM Manager
 SELECT pg_temp.expect_error('A legal entity with GSTINs, plants and roles cannot be deleted',
-  $$SELECT erp.delete_legal_entity((SELECT le_id FROM erp.legal_entity WHERE code = 'UVWL'))$$, 'ERP-ORG-027: roll back first: 1 GSTINs (UVW-GJ)');
+  $$SELECT erp.request_md_change('legal_entity', 'UVWL', 'delete', 'Test request')$$, 'ERP-ORG-030: roll back first: 1 GSTINs (UVW-GJ)');
+SELECT set_config('app.user_id', '30000000-0000-0000-0000-000000000005', false);
+RESET ROLE; SET ROLE erp_system;
 SELECT pg_temp.expect_error('A plant named on a plant-specific entry cannot vanish from it',
   $$DELETE FROM erp.plant WHERE code = '01XZ'$$, 'foreign key');
+RESET ROLE; SET ROLE erp_app;
 
 -- deactivation flows down, reactivation does not
 UPDATE business_place SET active = false WHERE code = 'UVW-GJ';

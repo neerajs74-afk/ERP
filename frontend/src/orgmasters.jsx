@@ -4,6 +4,7 @@ import { ErrorBox } from './journals'
 import { applyList, ListBar, SortTh, Empty } from './listtools'
 import { SevIcon, SevText, Code, codeDefs } from './sev'
 import { StatusReport } from './orgreport'
+import { Governance } from './govern'
 
 /* Organisation masters (OX18): group, legal entities, GSTINs, plants, segments, product groups,
    profit centres, cost centres and the cost centre catalogue. Add, edit, activate / deactivate, delete. */
@@ -13,7 +14,7 @@ const ENTITY_TYPES = { company: 'Company (CIN)', llp: 'LLP (LLPIN)', partnership
 const EMPTY_ADDR = { line1: '', line2: '', ward: '', taluka: '', district: '', city: '', stateCode: '', region: '', country: 'IN', pin: '' }
 const TABS = [
   ['group', 'Group'], ['le', 'Legal entities'], ['bp', 'GSTINs'], ['plant', 'Plants'], ['seg', 'Segments'],
-  ['pg', 'Product groups'], ['pc', 'Profit centres'], ['dept', 'Departments'], ['cc', 'Cost centres'], ['cat', 'Cost centre catalogue'], ['gaps', 'Status report'],
+  ['pg', 'Product groups'], ['pc', 'Profit centres'], ['dept', 'Departments'], ['cc', 'Cost centres'], ['cat', 'Cost centre catalogue'], ['gaps', 'Status report'], ['gov', 'Governance'],
 ]
 const TAB_HELP = {
   group: 'The group is the top of the structure: one implementation, one group currency. Its details print on group-level reports.',
@@ -26,6 +27,7 @@ const TAB_HELP = {
   cc: 'A cost centre is a catalogue entry (department letter + two digits, with its name and definition) allocated to a profit centre: code = profit centre + entry. Allocate them here or from a plant; change names in the catalogue.',
   dept: 'The group keeps one list of departments (functional areas, one letter each; the cost centre\'s two digits are the departments or cost centres within it) and decides which legal entities may use each.',
   cat: 'The master list of cost centres: for each department letter, its own numbered entries with a name and definition. Cost centres are allocated from these entries; a change here updates every allocation.',
+  gov: 'Master-data governance: deletion requests and their approval, which record types need a second person for which action, and how long records are kept.',
   gaps: 'What is missing in the organisation masters. Every active profit centre needs at least one active cost centre, because expense and income lines are posted to a cost centre.',
 }
 
@@ -93,15 +95,15 @@ function AddressFields({ value, onChange, states, title, lockedState, lockNote }
   )
 }
 
-function RowActions({ canEdit, active, onEdit, onToggle, onDelete, deleteNote, extra }) {
-  if (!canEdit) return null
-  // Delete opens the impact panel: what blocks it, or what goes with it, then confirm
+function RowActions({ canEdit, active, onEdit, onToggle, onDelete, deleteNote, extra, onHistory }) {
+  // Delete opens the impact panel (what blocks it, what goes with it) and raises a deletion request for approval
   return (
     <span className="row-actions">
-      {extra}
-      {onEdit && <button className="link small" onClick={onEdit}>Edit</button>}
-      {onToggle && <button className="link small" onClick={onToggle}>{active ? 'Deactivate' : 'Activate'}</button>}
-      {onDelete && <button className="link small" title={deleteNote || 'Shows what depends on it first'} onClick={onDelete}>Delete</button>}
+      {canEdit && extra}
+      {canEdit && onEdit && <button className="link small" onClick={onEdit}>Edit</button>}
+      {canEdit && onToggle && <button className="link small" onClick={onToggle}>{active ? 'Deactivate' : 'Activate'}</button>}
+      {canEdit && onDelete && <button className="link small" title={deleteNote || 'Shows what depends on it, then asks the ERP Controller to approve'} onClick={onDelete}>Delete</button>}
+      {onHistory && <button className="link small" title="Who changed what, when" onClick={onHistory}>History</button>}
     </span>)
 }
 
@@ -129,6 +131,18 @@ const TPL_COLS = { code: (t) => t.letter + t.num, dept: (t) => t.letter, name: (
 
 const Status = ({ active }) => <span className={`status ${active ? 'on' : 'off'}`}>{active ? 'Active' : 'Inactive'}</span>
 
+const RENEW = { none: 'Does not repeat', monthly: 'Repeats monthly', quarterly: 'Repeats quarterly', yearly: 'Repeats yearly' }
+function ValidityFields({ F, setF }) {
+  return (<>
+    <Field label="Valid from"><input type="date" value={F.validFrom || ''} onChange={(e) => setF({ validFrom: e.target.value })} /></Field>
+    <Field label="Valid to" hint="empty = open-ended"><input type="date" value={F.validTo || ''} onChange={(e) => setF({ validTo: e.target.value, renew: e.target.value ? F.renew : 'none' })} /></Field>
+    <Field label="Roll-over"><select value={F.renew || 'none'} disabled={!F.validTo} onChange={(e) => setF({ renew: e.target.value })}>
+      {Object.entries(RENEW).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+  </>)
+}
+const validityText = (x) => (x.valid_to ? `${x.valid_from > '2000-04-01' ? `${x.valid_from} – ` : 'until '}${x.valid_to}${x.renew !== 'none' ? ` · ${RENEW[x.renew].toLowerCase()}` : ''}`
+  : x.valid_from > '2000-04-01' ? `from ${x.valid_from}` : 'open-ended')
+
 function Panel({ title, onCancel, onSave, children, busy, saveLabel = 'Save' }) {
   return (
     <form className="card edit-panel" onSubmit={(e) => { e.preventDefault(); onSave() }}>
@@ -152,10 +166,13 @@ export function OrgMasters({ ctx }) {
   const [busy, setBusy] = useState(false)
   const [gaps, setGaps] = useState(null)        // status report: { coverage, gaps }
   const [lists, setLists] = useState({})        // per tab: { q, status, sort: [key, dir] }
+  const [gov, setGov] = useState(null)          // governance: { requests, policies, retention }
+  const [hist, setHist] = useState(null)        // change history panel: { object, code, rows }
   const L = (t) => ({ st: lists[t] || {}, set: (patch) => setLists((x) => ({ ...x, [t]: { ...(x[t] || {}), ...patch } })) })
   const canEdit = ctx.can('master.manage')
 
-  const load = () => Promise.all([api('/org/details'), api('/org/cc-catalogue'), api('/org/gaps')]).then(([x, c, g]) => { setD(x); setCat(c); setGaps(g) }).catch(setError)
+  const load = () => Promise.all([api('/org/details'), api('/org/cc-catalogue'), api('/org/gaps'), api('/mdm/requests'), api('/mdm/policies'), api('/mdm/retention')])
+    .then(([x, c, g, rq, pol, ret]) => { setD(x); setCat(c); setGaps(g); setGov({ requests: rq, policies: pol, retention: ret }) }).catch(setError)
   useEffect(() => { load(); api('/org/states').then(setStates).catch(setError) }, [])
   let pending = null
   const setPendingNote = (t) => { pending = t }
@@ -180,20 +197,28 @@ export function OrgMasters({ ctx }) {
       setEdit(null); setConfirm({ action: 'deactivate', code, rows, go: () => { setConfirm(null); flip(true) } })
     } catch (e) { setError(e) }
   }
-  const remove = async (path, code) => {
-    const object = IMPACT_OBJ[objOfPath(path)]
-    const del = () => { setConfirm(null); return run(() => api(path, { method: 'DELETE' }), `${code} deleted.`) }
+  const remove = (path, code) => removeType(IMPACT_OBJ[objOfPath(path)], code)
+  const removeType = async (recordType, code) => {
     setError(null); setNote(null)
     try {
-      const rows = object ? await api(`/org/impact/${object}/${encodeURIComponent(code)}?action=delete`) : []
-      setEdit(null); setConfirm({ action: 'delete', code, rows, go: del })
+      const rows = await api(`/org/impact/${recordType}/${encodeURIComponent(code)}?action=delete`)
+      setEdit(null); setHist(null)
+      setConfirm({ action: 'delete', code, rows, reason: '', go: (reason) => run(async () => {
+        const r = await api('/mdm/requests', { method: 'POST', body: { recordType, code, action: 'delete', reason } })
+        setConfirm(null)
+        setPendingNote(`Deletion request ${r.no} for ${code} raised. It goes ahead once the ERP Controller approves it (Governance tab).`)
+      }, null) })
     } catch (e) { setError(e) }
+  }
+  const showHistory = async (object, code) => {
+    setError(null)
+    try { const rows = await api(`/mdm/history/${object}/${encodeURIComponent(code)}`); setEdit(null); setConfirm(null); setHist({ object, code, rows }) } catch (e) { setError(e) }
   }
   const F = edit?.form || {}
   const setF = (patch) => setEdit({ ...edit, form: { ...edit.form, ...patch } })
   const inp = (k, extra = {}) => ({ value: F[k] ?? '', onChange: (e) => setF({ [k]: extra.upper ? e.target.value.toUpperCase() : e.target.value }), ...(extra.props || {}) })
 
-  if (!d || !cat || !gaps) return <div><ErrorBox error={error} /><p className="muted">Loading…</p></div>
+  if (!d || !cat || !gaps || !gov) return <div><ErrorBox error={error} /><p className="muted">Loading…</p></div>
   const def = codeDefs(d, cat)          // definitions for codes shown on their own ("?" on hover)
   const units = d.segments.filter((s) => s.kind === 'unit')
   const products = d.segments.filter((s) => s.kind === 'product')
@@ -219,7 +244,7 @@ export function OrgMasters({ ctx }) {
     }
     if (kind === 'plant') {
       const body = { name: F.name, function: blankToNull(F.function), address: addrBody(F.address), contactName: blankToNull(F.contactName), contactPhone: blankToNull(F.contactPhone),
-        segment: blankToNull(F.segment), productGroup: blankToNull(F.productGroup), departments: F.departments || [] }
+        segment: blankToNull(F.segment), productGroup: blankToNull(F.productGroup), departments: F.departments || [], pcDescription: blankToNull(F.pcDescription) }
       const code = `${F.number}${d.legalEntities.find((e) => e.code === F.le)?.short_code || ''}`
       const pcNote = (r) => (r.profitCentre ? ` Profit centre ${r.profitCentre}.` : ' It has no profit centre yet.')
       return mode === 'add'
@@ -234,10 +259,15 @@ export function OrgMasters({ ctx }) {
         : run(() => api(`/org/segments/${k}/${key}`, { method: 'PUT', body }), `${key} saved.`)
     }
     if (kind === 'pc') {
-      const body = { segment: F.segment, productGroup: F.productGroup, name: F.name, description: blankToNull(F.description) }
+      const body = { segment: F.segment, productGroup: F.productGroup, name: F.name, description: F.description,
+        validFrom: F.validFrom || undefined, validTo: F.validTo || null, renew: F.renew || 'none' }
       return mode === 'add'
         ? run(() => api('/org/profit-centres', { method: 'POST', body: { plant: F.plant, ...body } }), `Profit centre ${F.plant}${F.segment}${F.productGroup} added.`)
         : run(() => api(`/org/profit-centres/${key}`, { method: 'PUT', body }), 'Profit centre saved.')
+    }
+    if (kind === 'ccv') {
+      return run(() => api(`/org/cost-centres/${key}/validity`, { method: 'PUT', body: { validFrom: F.validFrom || undefined, validTo: F.validTo || null, renew: F.renew || 'none' } }),
+        `${key} validity saved.`)
     }
     if (kind === 'cc') {
       return run(async () => {
@@ -278,7 +308,7 @@ export function OrgMasters({ ctx }) {
     const isAdd = edit.mode === 'add'
     const titles = { group: 'Group details', le: isAdd ? 'New legal entity' : `Legal entity ${edit.key}`, bp: isAdd ? 'New GSTIN' : `GSTIN ${edit.key}`,
       plant: isAdd ? 'New plant' : `Plant ${edit.key}`, seg: isAdd ? 'New segment' : `Segment ${edit.key}`, pg: isAdd ? 'New product group' : `Product group ${edit.key}`,
-      dept: isAdd ? 'New department' : `Department ${edit.key}`, pc: isAdd ? 'New profit centre' : `Profit centre ${edit.key}`, cc: 'Allocate cost centres from the catalogue', sug: `Suggested cost centres for plant ${edit.key}`, tpl: isAdd ? 'New catalogue entry' : `Catalogue entry ${edit.key}` }
+      dept: isAdd ? 'New department' : `Department ${edit.key}`, pc: isAdd ? 'New profit centre' : `Profit centre ${edit.key}`, cc: 'Allocate cost centres from the catalogue', ccv: `Validity of ${edit.key}`, sug: `Suggested cost centres for plant ${edit.key}`, tpl: isAdd ? 'New catalogue entry' : `Catalogue entry ${edit.key}` }
     const shortOf = (le) => d.legalEntities.find((e) => e.code === le)?.short_code || ''
     return (
       <Panel title={titles[edit.kind]} onCancel={() => setEdit(null)} onSave={save} busy={busy || ((edit.kind === 'sug' || edit.kind === 'cc') && !F.pick?.length)}
@@ -373,6 +403,7 @@ export function OrgMasters({ ctx }) {
               <div className="form-grid">
                 <Field label="Segment (type of business)"><select {...inp('segment')}><option value="">Choose…</option>{units.filter((x) => x.active || x.code === F.segment).map((x) => <option key={x.code} value={x.code}>{x.code} · {x.name}</option>)}</select></Field>
                 <Field label="Product group (product line)"><select {...inp('productGroup')}><option value="">Choose…</option>{products.filter((x) => x.active || x.code === F.productGroup).map((x) => <option key={x.code} value={x.code}>{x.code} · {x.name}</option>)}</select></Field>
+                {(F.segment && F.productGroup) && <Field label="Definition of this profit centre (required)" wide><textarea rows={2} required minLength={3} {...inp('pcDescription')} /></Field>}
                 <div className="field wide"><span>Profit centre</span>
                   <div className="muted small">{pcCode ? <><b className="mono">{pcCode}</b>{curPc && curPc.code !== pcCode ? ` (now ${curPc.code}; changes only while it has no cost centres)` : ''}</> : curPc ? <b className="mono">{curPc.code}</b> : 'choose both to create it with the plant (or leave empty and add it later)'}</div></div>
               </div>
@@ -383,18 +414,23 @@ export function OrgMasters({ ctx }) {
           <div className="form-grid">
             <Field label="Letter"><input className="mono" maxLength={1} disabled={!isAdd} {...inp('code', { upper: true })} /></Field>
             <Field label="Name"><input {...inp('name')} /></Field>
-            <Field label={edit.kind === 'seg' ? 'Definition (type of business)' : 'Definition (product line)'} wide><textarea rows={3} {...inp('description')} /></Field>
+            <Field label={edit.kind === 'seg' ? 'Definition: type of business (required)' : 'Definition: product line (required)'} wide><textarea rows={3} required minLength={3} {...inp('description')} /></Field>
           </div>)}
         {edit.kind === 'pc' && (
           <div className="form-grid">
-            <Field label="Plant" hint="each plant adopts one profit centre"><select disabled={!isAdd} {...inp('plant')}><option value="">Choose…</option>
-              {d.plants.filter((p) => !isAdd || (!p.profit_centre && p.active)).map((p) => <option key={p.code} value={p.code}>{p.code} · {p.name}</option>)}</select></Field>
+            <Field label="Plant" hint="a plant can run several lines of business"><select disabled={!isAdd} {...inp('plant')}><option value="">Choose…</option>
+              {d.plants.filter((p) => !isAdd || p.active).map((p) => <option key={p.code} value={p.code}>{p.code} · {p.name}</option>)}</select></Field>
             <Field label="Code"><input className="mono" disabled value={`${F.plant || '····'}${F.segment || '·'}${F.productGroup || '·'}`} /></Field>
             <Field label="Segment"><select {...inp('segment')}><option value="">Choose…</option>{units.filter((s) => s.active || s.code === F.segment).map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select></Field>
             <Field label="Product group"><select {...inp('productGroup')}><option value="">Choose…</option>{products.filter((s) => s.active || s.code === F.productGroup).map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select></Field>
             <Field label="Name" wide><input {...inp('name')} /></Field>
-            <Field label="Description" wide><textarea rows={2} {...inp('description')} /></Field>
+            <Field label="Definition (required)" wide><textarea rows={2} required minLength={3} {...inp('description')} /></Field>
+            <ValidityFields F={F} setF={setF} />
           </div>)}
+        {edit.kind === 'ccv' && (<>
+          <p className="muted small">The cost centre can be posted to only between these dates. With a repeat, the end date rolls forward each period (use “Roll over validity” at year end).</p>
+          <div className="form-grid"><ValidityFields F={F} setF={setF} /></div>
+        </>)}
         {edit.kind === 'cc' && (() => {
           const pc = d.profitCentres.find((p) => p.code === F.profitCentre)
           const deptsForLe = d.departments.filter((x) => x.active && (!pc || x.legal_entities.includes(pc.le)))
@@ -444,7 +480,7 @@ export function OrgMasters({ ctx }) {
           <div className="form-grid">
             <Field label="Letter" hint="fixed once used: cost centre codes carry it"><input className="mono" maxLength={1} disabled={!isAdd} {...inp('letter', { upper: true })} /></Field>
             <Field label="Name"><input {...inp('name')} /></Field>
-            <Field label="Definition (what the department covers)" wide><textarea rows={2} {...inp('description')} /></Field>
+            <Field label="Definition: what the department covers (required)" wide><textarea rows={2} required minLength={3} {...inp('description')} /></Field>
           </div>)}
         {edit.kind === 'sug' && (() => {
           const r = edit.data
@@ -472,7 +508,7 @@ export function OrgMasters({ ctx }) {
             <Field label="Department"><select disabled={!isAdd} {...inp('letter')}>{cat.departments.map((x) => <option key={x.letter} value={x.letter}>{x.letter} · {x.name}</option>)}</select></Field>
             <Field label="Number"><input className="mono" maxLength={2} disabled={!isAdd} value={F.num ?? ''} onChange={(e) => setF({ num: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
             <Field label="Name" wide><input {...inp('name')} /></Field>
-            <Field label="Definition (what this cost centre covers)" wide><textarea rows={2} {...inp('description')} /></Field>
+            <Field label="Definition: what this cost centre covers (required)" wide><textarea rows={2} required minLength={3} {...inp('description')} /></Field>
             <div className="field wide"><span>Plant functions it suits (none ticked = all)</span>
               <div className="checks">{Object.entries(PLANT_FUNCTIONS).map(([k, v]) => (
                 <label key={k} className="check-item" title={v}><input type="checkbox" checked={(F.plantFunctions || []).includes(k)}
@@ -544,7 +580,7 @@ export function OrgMasters({ ctx }) {
               <td><a href="#/org" onClick={(x) => { x.preventDefault(); setOpen(open === e.code ? null : e.code) }}><b>{e.code}</b></a> <span className="muted small">{e.name}</span></td>
               <td className="mono">{e.short_code}</td><td>{ENTITY_TYPES[e.entity_type]}</td><td className="mono small">{e.registration_no || '-'}</td>
               <td className="mono">{e.pan}</td><td className="mono">{e.tan || '-'}</td><td><Status active={e.active} /></td>
-              <td><RowActions canEdit={canEdit} active={e.active}
+              <td><RowActions canEdit={canEdit} onHistory={() => showHistory('legal_entity', e.code)} active={e.active}
                 onEdit={() => setEdit({ kind: 'le', mode: 'edit', key: e.code, form: { shortCode: e.short_code, name: e.name, pan: e.pan, entityType: e.entity_type, registrationNo: e.registration_no || '', tan: e.tan || '', incorporationDate: e.incorporation_date || '', website: e.website || '', contactName: e.contact_name || '', contactDesignation: e.contact_designation || '', contactEmail: e.contact_email || '', contactPhone: e.contact_phone || '', jvThresholdInr: e.jv_threshold_inr ?? '', cutoverDate: e.cutover_date || '', regAddress: e.reg_address || { ...EMPTY_ADDR }, corpSame: !e.corp_address, corpAddress: e.corp_address || { ...EMPTY_ADDR } } })}
                 onToggle={() => toggle('legal-entities', e.code, e.active)} onDelete={() => remove(`/org/legal-entities/${e.code}`, e.code)}
                 deleteNote="Only an entity without GSTINs, journals or cost centres; otherwise deactivate" /></td>
@@ -577,7 +613,7 @@ export function OrgMasters({ ctx }) {
             <td><b>{b.code}</b> <span className="muted small">{b.name}</span></td><td><Code c={b.le} tip={def.le(b.le)} /></td><td className="mono">{b.gstin}</td>
             <td>{b.state_code} {states.find((s) => s.code === b.state_code)?.abbr}</td><td className="mono">{b.sap_code || '-'}</td><td className="mono">{b.tds_section || '-'}</td>
             <td className="small">{fmtAddr(b.address) || <span className="muted">-</span>}</td><td><Status active={b.active} /></td>
-            <td><RowActions canEdit={canEdit} active={b.active}
+            <td><RowActions canEdit={canEdit} onHistory={() => showHistory('business_place', b.code)} active={b.active}
               onEdit={() => setEdit({ kind: 'bp', mode: 'edit', key: b.code, form: { le: b.le, code: b.code, gstin: b.gstin, name: b.name, sapCode: b.sap_code || '', tdsSection: b.tds_section || '', address: b.address || { ...EMPTY_ADDR, stateCode: b.state_code } } })}
               onToggle={() => toggle('business-places', b.code, b.active)} onDelete={() => remove(`/org/business-places/${b.code}`, b.code)} /></td>
           </tr>))}</tbody>
@@ -598,7 +634,7 @@ export function OrgMasters({ ctx }) {
               : (p.active ? <SevText sev="error" tip="An active plant needs a profit centre: choose its segment and product group">none yet</SevText> : <span className="muted small">none</span>)}</td>
             <td>{p.departments?.length ? p.departments.map((l) => <Code key={l} chip c={l} tip={def.dept(l)} />) : <SevText sev="warning" tip="No departments chosen, so no cost centres are suggested for this plant">none</SevText>}</td>
             <td className="small">{fmtAddr(p.address) || <span className="muted">-</span>}</td><td><Status active={p.active} /></td>
-            <td><RowActions canEdit={canEdit} active={p.active}
+            <td><RowActions canEdit={canEdit} onHistory={() => showHistory('plant', p.code)} active={p.active}
               onEdit={() => { const pc = d.profitCentres.find((x) => x.plant === p.code); setEdit({ kind: 'plant', mode: 'edit', key: p.code, form: { le: p.le, businessPlace: p.business_place, name: p.name, nameTouched: p.name !== autoPlantName(p.function, p.address?.city), function: p.function || '', contactName: p.contact_name || '', contactPhone: p.contact_phone || '', segment: pc?.segment || '', productGroup: pc?.product_group || '', departments: p.departments || [], deptTouched: true, address: p.address || { ...EMPTY_ADDR } } }) }}
               onToggle={() => toggle('plants', p.code, p.active)} onDelete={() => remove(`/org/plants/${p.code}`, p.code)}
               extra={p.profit_centre ? <button className="link small" onClick={() => openSuggestions(p.code)}>Cost centres</button> : null} /></td>
@@ -615,7 +651,7 @@ export function OrgMasters({ ctx }) {
           <tr key={s.code} className={!s.active ? 'tint' : ''}>
             <td className="mono"><b>{s.code}</b></td><td>{s.name}</td><td className="small">{s.description || <SevText sev="warning" tip="Add a definition so users know what belongs here">definition missing</SevText>}</td>
             <td className="num">{s.profit_centres}</td><td><Status active={s.active} /></td>
-            <td><RowActions canEdit={canEdit} active={s.active}
+            <td><RowActions canEdit={canEdit} onHistory={() => showHistory(kind === 'unit' ? 'segment' : 'product_group', s.code)} active={s.active}
               onEdit={() => setEdit({ kind: k, mode: 'edit', key: s.code, form: { code: s.code, name: s.name, description: s.description || '' } })}
               onToggle={() => toggle(`segments-${kind}`, s.code, s.active)} onDelete={() => remove(`/org/segments/${kind}/${s.code}`, s.code)} /></td>
           </tr>))}</tbody>
@@ -627,8 +663,8 @@ export function OrgMasters({ ctx }) {
       {(() => { const { st, set } = L('pc'); const rows = applyList(d.profitCentres, st, { ...PC_COLS, __gap: (p) => gaps.coverage.some((c) => c.profit_centre === p.code && (c.status === 'none' || c.status === 'only_inactive' || c.departments_gap.length > 0)) }, (p) => [p.code, p.name, p.plant, p.segment, p.product_group, p.le, units.find((x) => x.code === p.segment)?.name, products.find((x) => x.code === p.product_group)?.name].join(' ')); return (<>
       <ListBar st={st} set={set} total={d.profitCentres.length} shown={rows.length} placeholder="Search code, plant, segment, product group" gaps="With gaps" />
       <table className="grid">
-        <thead><tr><SortTh st={st} set={set} k="code">Profit centre</SortTh><SortTh st={st} set={set} k="plant">Plant</SortTh><th title="One per plant: carries plant-wide items">Primary</th><SortTh st={st} set={set} k="seg">Segment</SortTh><SortTh st={st} set={set} k="pg">Product group</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="ccs" className="num">Cost centres</SortTh><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
-        <tbody>{!rows.length && <Empty cols={9} filtered />}{rows.map((p) => (
+        <thead><tr><SortTh st={st} set={set} k="code">Profit centre</SortTh><SortTh st={st} set={set} k="plant">Plant</SortTh><th title="One per plant: carries plant-wide items">Primary</th><SortTh st={st} set={set} k="seg">Segment</SortTh><SortTh st={st} set={set} k="pg">Product group</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="ccs" className="num">Cost centres</SortTh><th>Validity</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
+        <tbody>{!rows.length && <Empty cols={10} filtered />}{rows.map((p) => (
           <tr key={p.code} className={!p.active ? 'tint' : ''}>
             <td><span className="mono"><b>{p.code}</b></span> <span className="muted small">{p.name}</span></td><td><Code c={p.plant} tip={def.plant(p.plant)} /></td>
             <td>{p.is_primary ? <SevText sev="ok" tip={`Primary profit centre of plant ${p.plant}`}>primary</SevText>
@@ -639,9 +675,9 @@ export function OrgMasters({ ctx }) {
               if (!cv) return p.cost_centres
               if (cv.status === 'none' || cv.status === 'only_inactive') return <SevText sev="error" tip="No active cost centre: expense and income cannot be posted to this profit centre">{cv.cc_active}</SevText>
               if (cv.departments_gap.length) return <SevText sev="error" tip={`Departments ${cv.departments_gap.join(', ')} are ticked on plant ${cv.plant} but have no active cost centre`}>{cv.cc_active}</SevText>
-              return cv.cc_active })()}</td><td><Status active={p.active} /></td>
-            <td><RowActions canEdit={canEdit} active={p.active}
-              onEdit={() => setEdit({ kind: 'pc', mode: 'edit', key: p.code, form: { plant: p.plant, segment: p.segment, productGroup: p.product_group, name: p.name, description: p.description || '' } })}
+              return cv.cc_active })()}</td><td className="small">{validityText(p)}</td><td><Status active={p.active} /></td>
+            <td><RowActions canEdit={canEdit} onHistory={() => showHistory('profit_centre', p.code)} active={p.active}
+              onEdit={() => setEdit({ kind: 'pc', mode: 'edit', key: p.code, form: { plant: p.plant, segment: p.segment, productGroup: p.product_group, name: p.name, description: p.description || '', validFrom: p.valid_from, validTo: p.valid_to || '', renew: p.renew } })}
               onToggle={() => toggle('profit-centres', p.code, p.active)} onDelete={() => remove(`/org/profit-centres/${p.code}`, p.code)} /></td>
           </tr>))}</tbody>
       </table></>) })()}
@@ -681,7 +717,7 @@ export function OrgMasters({ ctx }) {
                   checked={x.legal_entities.includes(e.code)} onChange={(ev) => giveTo(e.code, x.letter, ev.target.checked)} /></td>))}
               <td className="num">{x.templates}</td><td className="num">{x.plants}</td><td className="num">{x.cost_centres}</td>
               <td><Status active={x.active} /></td>
-              <td><RowActions canEdit={canEdit} active={x.active}
+              <td><RowActions canEdit={canEdit} onHistory={() => showHistory('department', x.letter)} active={x.active}
                 onEdit={() => setEdit({ kind: 'dept', mode: 'edit', key: x.letter, form: { letter: x.letter, name: x.name, description: x.description || '' } })}
                 onToggle={() => toggle('departments', x.letter, x.active)} onDelete={() => remove(`/org/departments/${x.letter}`, x.letter)}
                 deleteNote="Only a department with no templates, plants or cost centres" /></td>
@@ -693,23 +729,28 @@ export function OrgMasters({ ctx }) {
       <div className="explain">A cost centre code reads <span className="cc-code"><span className="seg s0">nn</span><span className="seg s1">cc</span><span className="seg s2">s</span><span className="seg s3">p</span><span className="seg s4">dxx</span></span>:
         plant number · legal entity short code · segment · product group · department letter and number. Hover over a part to see what it stands for.</div>
       <GapBanner objects={['profit_centre', 'plant']} />
-      <div className="tab-actions">{addBtn('cc', { profitCentre: '', department: '', pick: [] }, 'Allocate cost centres')}</div>
+      <div className="tab-actions">{canEdit && <button className="btn" title="Extend every repeating validity so it covers today" onClick={() => run(async () => {
+          const r = await api('/org/validity/rollover', { method: 'POST', body: {} })
+          setPendingNote(r.length ? `Rolled over: ${r.map((x) => `${x.code} to ${x.valid_to}`).join(', ')}.` : 'Nothing to roll over.') }, null)}>Roll over validity</button>}{' '}
+        {addBtn('cc', { profitCentre: '', department: '', pick: [] }, 'Allocate cost centres')}</div>
       {(() => { const { st, set } = L('cc'); const rows = applyList(d.costCentres, st, { ...CC_COLS, __gap: (c) => !c.description }, (c) => [c.code, c.name, c.description, c.dept_letter, c.department, c.profit_centre, d.profitCentres.find((p) => p.code === c.profit_centre)?.plant].join(' ')); return (<>
       <ListBar st={st} set={set} total={d.costCentres.length} shown={rows.length} placeholder="Search code, name, definition, department, profit centre" gaps="Definition missing" />
       <table className="grid">
-        <thead><tr><SortTh st={st} set={set} k="code">Cost centre</SortTh><SortTh st={st} set={set} k="name">Name and definition</SortTh><SortTh st={st} set={set} k="dept">Department</SortTh><SortTh st={st} set={set} k="pc">Profit centre</SortTh><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
-        <tbody>{!rows.length && <Empty cols={6} filtered={d.costCentres.length > 0} />}{rows.map((c) => (
+        <thead><tr><SortTh st={st} set={set} k="code">Cost centre</SortTh><SortTh st={st} set={set} k="name">Name and definition</SortTh><SortTh st={st} set={set} k="dept">Department</SortTh><SortTh st={st} set={set} k="pc">Profit centre</SortTh><th>Validity</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
+        <tbody>{!rows.length && <Empty cols={7} filtered={d.costCentres.length > 0} />}{rows.map((c) => (
           <tr key={c.code} className={!c.active ? 'tint' : ''}>
             <td><CcCode code={c.code} d={d} cat={cat} /></td>
             <td>{c.name}{c.description ? <div className="muted small">{c.description}</div> : <div className="small"><SevText sev="warning" tip="Add a definition so users know what belongs here">definition missing</SevText></div>}</td>
-            <td>{c.dept_letter ? `${c.dept_letter} · ${c.department}` : '-'}</td><td><Code c={c.profit_centre} tip={def.pc(c.profit_centre)} /></td>
+            <td>{c.dept_letter ? `${c.dept_letter} · ${c.department}` : '-'}</td><td><Code c={c.profit_centre} tip={def.pc(c.profit_centre)} /></td><td className="small">{validityText(c)}</td>
             <td><Status active={c.active} /></td>
-            <td><RowActions canEdit={canEdit} active={c.active}
+            <td><RowActions canEdit={canEdit} extra={<button className="link small" onClick={() => setEdit({ kind: 'ccv', mode: 'edit', key: c.code, form: { validFrom: c.valid_from, validTo: c.valid_to || '', renew: c.renew } })}>Validity</button>}
+              onHistory={() => showHistory('cost_centre', c.code)} active={c.active}
               onToggle={() => toggle('cost-centres', c.code, c.active)} onDelete={() => remove(`/org/cost-centres/${c.code}`, c.code)}
               deleteNote="Not the last active cost centre of an active profit centre" /></td>
           </tr>))}</tbody>
       </table></>) })()}
     </>),
+    gov: <Governance gov={gov} run={run} setPendingNote={setPendingNote} L={L} />,
     gaps: <StatusReport d={d} cat={cat} gaps={gaps} canEdit={canEdit} openSuggestions={openSuggestions} L={L} onRefresh={() => run(async () => {}, 'Report refreshed.')} />,
     cat: (() => {
       const plantOf = (pc) => d.plants.find((p) => p.code === pc.plant)
@@ -749,7 +790,8 @@ export function OrgMasters({ ctx }) {
                 <td className="small">{(() => { const at = d.profitCentres.filter((p) => fitsPc(t, p)).map((p) => p.plant).filter((x, i, a) => a.indexOf(x) === i); return at.length ? at.map((x) => <Code key={x} chip c={x} tip={def.plant(x)} />) : <span className="muted">no plant yet</span> })()}</td>
                 <td className="mono small">{(() => { const at = d.costCentres.filter((c) => c.code.endsWith(t.letter + t.num) && c.dept_letter === t.letter).map((c) => c.profit_centre); return at.length ? at.map((x) => <Code key={x} chip c={x} tip={def.pc(x)} />) : <span className="muted">-</span> })()}</td>
                 <td><Status active={t.active} /></td>
-                <td><RowActions canEdit={canEdit} active={t.active}
+                <td><RowActions canEdit={canEdit} active={t.active} onHistory={() => showHistory('catalogue_entry', t.letter + t.num)}
+                  onDelete={() => removeType('catalogue_entry', t.letter + t.num)}
                   onEdit={() => setEdit({ kind: 'tpl', mode: 'edit', key: `${t.letter}${t.num}`, form: { letter: t.letter, num: t.num, name: t.name, description: t.description || '', unitSegments: (t.unit_segments || []).join(', '), plantFunctions: t.plant_functions || [], active: t.active, plants: t.plants || [] } })}
                   onToggle={() => run(() => api('/org/cc-catalogue/templates', { method: 'POST', body: { letter: t.letter, num: t.num, name: t.name, description: t.description, unitSegments: t.unit_segments, plantFunctions: t.plant_functions, active: !t.active } }), `Catalogue entry ${t.letter}${t.num} ${t.active ? 'deactivated' : 'activated'}.`)} /></td>
               </tr>))}
@@ -778,7 +820,7 @@ export function OrgMasters({ ctx }) {
     <section>
       <div className="page-head"><h1>Organisation structure <small>OX18</small></h1></div>
       <div className="tabs" role="tablist">
-        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setEdit(null); setConfirm(null); setNote(null); setError(null) }}>{l}{k === 'gaps' && errors.length > 0 && <span className="badge bad" aria-label={`${errors.length} gaps`}>{errors.length}</span>}{k === 'gaps' && !errors.length && warnings.length > 0 && <span className="badge warn-badge" aria-label={`${warnings.length} warnings`}>{warnings.length}</span>}</button>)}
+        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setEdit(null); setConfirm(null); setHist(null); setNote(null); setError(null) }}>{l}{k === 'gaps' && errors.length > 0 && <span className="badge bad" aria-label={`${errors.length} gaps`}>{errors.length}</span>}{k === 'gaps' && !errors.length && warnings.length > 0 && <span className="badge warn-badge" aria-label={`${warnings.length} warnings`}>{warnings.length}</span>}{k === 'gov' && gov.requests.some((r) => r.status === 'pending') && <span className="badge warn-badge" aria-label="requests waiting">{gov.requests.filter((r) => r.status === 'pending').length}</span>}</button>)}
       </div>
       <p className="muted small tab-help">{TAB_HELP[tab]}</p>
       <ErrorBox error={error} />
@@ -801,12 +843,36 @@ export function OrgMasters({ ctx }) {
                 <ul className="impact-list">{withIt.map((r) => <li key={r.kind}><SevIcon sev="warning" size={15} tip={confirm.action === 'delete' ? 'Removed together' : 'Deactivated together'} align="left" />
                   <span><b>{r.n} {r.kind}</b>{r.codes && <span className="mono small"> · {r.codes}</span>}</span></li>)}</ul>
               </>) : <p className="muted">Nothing depends on it.{confirm.action === 'delete' ? ' The change is recorded in the audit trail.' : ''}</p>}
+              {confirm.action === 'delete' && (<>
+                <p className="small"><SevText sev="info" tip="Decision of 20 Dec 2026: deletions need a second person">Deleting needs approval:</SevText> the ERP MDM Manager raises the request, the ERP Controller approves it, and only then is it deleted.</p>
+                <label className="field wide"><span>Reason for deleting (required)</span>
+                  <textarea rows={2} value={confirm.reason || ''} onChange={(e) => setConfirm({ ...confirm, reason: e.target.value })} /></label>
+              </>)}
               <div className="actions">
-                <button type="button" className="btn primary danger" disabled={busy} onClick={confirm.go}>{verb}{withIt.length ? ` with ${withIt.reduce((a, r) => a + r.n, 0)} ${confirm.action === 'delete' ? 'parts' : 'below'}` : ''}</button>
+                <button type="button" className="btn primary danger" disabled={busy || (confirm.action === 'delete' && (confirm.reason || '').trim().length < 5)}
+                  onClick={() => confirm.go(confirm.reason)}>{confirm.action === 'delete' ? 'Request deletion' : verb}{withIt.length ? ` with ${withIt.reduce((a, r) => a + r.n, 0)} ${confirm.action === 'delete' ? 'parts' : 'below'}` : ''}</button>
                 <button type="button" className="btn" onClick={() => setConfirm(null)}>Cancel</button></div>
             </>)}
           </div>)
       })()}
+      {hist && (
+        <div className="card edit-panel" role="dialog" aria-label={`History of ${hist.code}`}>
+          <div className="row-between"><h3>History of <span className="mono">{hist.code}</span></h3><button type="button" className="link" onClick={() => setHist(null)}>Close</button></div>
+          <p className="muted small">Every change from the audit trail: who, when, which field, from what to what, and why (with the approval request where there was one).</p>
+          {!hist.rows.length ? <p className="muted">No changes recorded.</p> : (
+            <table className="grid">
+              <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Field</th><th>From</th><th>To</th><th>Reason / request</th></tr></thead>
+              <tbody>{hist.rows.map((h, i) => (
+                <tr key={i} className={i > 0 && hist.rows[i - 1].seq === h.seq ? 'same-event' : ''}>
+                  <td className="small">{i > 0 && hist.rows[i - 1].seq === h.seq ? '' : new Date(h.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</td>
+                  <td className="small">{i > 0 && hist.rows[i - 1].seq === h.seq ? '' : h.by_user}</td>
+                  <td className="small">{i > 0 && hist.rows[i - 1].seq === h.seq ? '' : ({ insert: 'Created', update: 'Changed', delete: 'Deleted' }[h.action.toLowerCase()] || h.action)}</td>
+                  <td>{h.field.replace(/_id$/, '').replaceAll('_', ' ')}</td>
+                  <td className="mono small hist-val">{h.old_value ?? '–'}</td><td className="mono small hist-val">{h.new_value ?? '–'}</td>
+                  <td className="small">{h.request_no ? <span className="chip">Request {h.request_no}</span> : null} {h.reason?.replace(/^Request \d+: /, '') || ''}</td>
+                </tr>))}</tbody>
+            </table>)}
+        </div>)}
       {panel}
       {body[tab]}
     </section>
