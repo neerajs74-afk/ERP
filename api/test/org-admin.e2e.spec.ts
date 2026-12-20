@@ -151,27 +151,33 @@ describe('Organisation masters: add, change, activate, delete', () => {
     expect(defaults.body).not.toContain('K');
   });
 
-  it('deactivates and reactivates, and deletes only what is unused', async () => {
+  it('deactivates top down after confirmation, and deletes only once children are rolled back', async () => {
+    // a product group used by an active profit centre stays active
+    const used = await http().post('/api/v1/org/segments-product/F/active').set(as(U.fc)).send({ active: false }).expect(422);
+    expect(used.body.code).toBe('ERP-ORG-047');
+    // deactivating the profit centre takes its cost centres with it, but only once confirmed
+    const ask = await http().post('/api/v1/org/profit-centres/04XZCF/active').set(as(U.fc)).send({ active: false }).expect(422);
+    expect(ask.body).toMatchObject({ code: 'ERP-ORG-052', children: [{ kind: 'cost centres', n: 1, codes: '04XZCFH01' }] });
+    const imp = await http().get('/api/v1/org/impact/profit_centre/04XZCF?action=deactivate').set(as(U.maker)).expect(200);
+    expect(imp.body).toEqual([{ kind: 'cost centres', n: 1, codes: '04XZCFH01', effect: 'with' }]);
+    const done = await http().post('/api/v1/org/profit-centres/04XZCF/active').set(as(U.fc)).send({ active: false, withChildren: true }).expect(201);
+    expect(done.body.alsoDeactivated).toEqual([{ kind: 'cost centres', n: 1, codes: '04XZCFH01' }]);
     await http().post('/api/v1/org/segments-product/F/active').set(as(U.fc)).send({ active: false }).expect(201);
     let d = await http().get('/api/v1/org/details').set(as(U.maker)).expect(200);
     expect(d.body.segments.find((s: any) => s.code === 'F' && s.kind === 'product').active).toBe(false);
-    await http().post('/api/v1/org/profit-centres/04XZCF/active').set(as(U.fc)).send({ active: false }).expect(201);
-    const cc = await http().post('/api/v1/org/cost-centres').set(as(U.fc)).send({ profitCentre: '04XZCF', department: 'H', num: '02', name: 'Second desk' }).expect(422);
+    expect(d.body.costCentres.find((c: any) => c.code === '04XZCFH01').active).toBe(false);
+    const cc = await http().post('/api/v1/org/cost-centres').set(as(U.fc)).send({ profitCentre: '04XZCF', entries: ['H02'] }).expect(422);
     expect(cc.body.code).toBe('ERP-ORG-023');
+    // reactivating never reactivates children
+    await http().post('/api/v1/org/segments-product/F/active').set(as(U.fc)).send({ active: true }).expect(201);
     await http().post('/api/v1/org/profit-centres/04XZCF/active').set(as(U.fc)).send({ active: true }).expect(201);
-    const inUse = await http().delete('/api/v1/org/profit-centres/04XZCF').set(as(U.fc)).expect(422);
-    expect(inUse.body).toMatchObject({ code: 'ERP-ORG-030' });
-    expect(inUse.body.message).toMatch(/cost centre/);
-    // the last active cost centre of an active profit centre stays: deactivate the profit centre first
-    const last = await http().delete('/api/v1/org/cost-centres/04XZCFH01').set(as(U.fc)).expect(422);
-    expect(last.body.code).toBe('ERP-ORG-038');
     let g = await http().get('/api/v1/org/gaps').set(as(U.maker)).expect(200);
-    expect(g.body.coverage.find((c: any) => c.profit_centre === '04XZCF')).toMatchObject({ status: 'ok', cc_active: 1 });
-    await http().post('/api/v1/org/profit-centres/04XZCF/active').set(as(U.fc)).send({ active: false }).expect(201);
+    expect(g.body.coverage.find((c: any) => c.profit_centre === '04XZCF')).toMatchObject({ status: 'only_inactive', cc_active: 0 });
+    // delete refused while children exist, and says which
+    const inUse = await http().delete('/api/v1/org/profit-centres/04XZCF').set(as(U.fc)).expect(422);
+    expect(inUse.body).toMatchObject({ code: 'ERP-ORG-030', blockers: [{ kind: 'cost centres', codes: '04XZCFH01' }] });
+    expect(inUse.body.message).toMatch(/Roll those back first/);
     await http().delete('/api/v1/org/cost-centres/04XZCFH01').set(as(U.fc)).expect(200);
-    g = await http().get('/api/v1/org/gaps').set(as(U.maker)).expect(200);
-    expect(g.body.coverage.find((c: any) => c.profit_centre === '04XZCF')).toMatchObject({ status: 'inactive', cc_active: 0 });
-    await http().post('/api/v1/org/profit-centres/04XZCF/active').set(as(U.fc)).send({ active: true }).expect(201);
     g = await http().get('/api/v1/org/gaps').set(as(U.maker)).expect(200);
     expect(g.body.gaps).toContainEqual(expect.objectContaining({ severity: 'error', object: 'profit_centre', code: '04XZCF' }));
     await http().delete('/api/v1/org/profit-centres/04XZCF').set(as(U.fc)).expect(200);

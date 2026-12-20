@@ -100,6 +100,18 @@ const assert = (ok, msg) => { if (!ok) { console.error('ASSERT FAILED:', msg); p
   const tree = (await page.locator('ul.tree').innerText()).split('\n').filter(Boolean);
   log('structure tree:', tree.length, 'lines; first:', tree.slice(0, 6).join(' / '));
   await page.screenshot({ path: `${SHOTS}/gaps-3-tree.png`, fullPage: true });
+  // deactivating a plant asks first and lists what goes with it
+  await page.getByRole('tab', { name: 'Plants' }).click();
+  await row('02XZ').first().getByRole('button', { name: 'Deactivate' }).click();
+  const dlg = page.getByRole('dialog'); await dlg.waitFor();
+  log('deactivate 02XZ:', (await dlg.innerText()).replace(/\s+/g, ' ').slice(0, 220));
+  await page.screenshot({ path: `${SHOTS}/gaps-4-deactivate-confirm.png`, fullPage: true });
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  // codes shown alone carry a "?" with their definition
+  const marks = await page.locator('.sev-code').count();
+  const firstTip = await page.locator('.sev-code').first().getAttribute('data-tip');
+  log('code "?" marks on the Plants tab:', marks, '| e.g.', firstTip);
+  assert(marks > 10 && /XYZ|UVW/.test(firstTip), 'code definitions shown');
   log('page errors:', errors.length ? errors : 'none');
   await browser.close(); if (errors.length) process.exit(1);
 })();

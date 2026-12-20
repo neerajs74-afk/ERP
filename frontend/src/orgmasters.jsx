@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { api } from './api'
 import { ErrorBox } from './journals'
 import { applyList, ListBar, SortTh, Empty } from './listtools'
-import { SevIcon, SevText } from './sev'
+import { SevIcon, SevText, Code, codeDefs } from './sev'
 import { StatusReport } from './orgreport'
 
 /* Organisation masters (OX18): group, legal entities, GSTINs, plants, segments, product groups,
@@ -94,20 +94,14 @@ function AddressFields({ value, onChange, states, title, lockedState, lockNote }
 }
 
 function RowActions({ canEdit, active, onEdit, onToggle, onDelete, deleteNote, extra }) {
-  const [confirm, setConfirm] = useState(false)
   if (!canEdit) return null
-  if (confirm) return (
-    <span className="row-actions">
-      <span className="small bad-text">Delete permanently?</span>
-      <button className="link small bad-text" onClick={() => { setConfirm(false); onDelete() }}>Yes, delete</button>
-      <button className="link small" onClick={() => setConfirm(false)}>Cancel</button>
-    </span>)
+  // Delete opens the impact panel: what blocks it, or what goes with it, then confirm
   return (
     <span className="row-actions">
       {extra}
       {onEdit && <button className="link small" onClick={onEdit}>Edit</button>}
       {onToggle && <button className="link small" onClick={onToggle}>{active ? 'Deactivate' : 'Activate'}</button>}
-      {onDelete && <button className="link small" title={deleteNote || 'Only possible while nothing uses it'} onClick={() => setConfirm(true)}>Delete</button>}
+      {onDelete && <button className="link small" title={deleteNote || 'Shows what depends on it first'} onClick={onDelete}>Delete</button>}
     </span>)
 }
 
@@ -169,13 +163,38 @@ export function OrgMasters({ ctx }) {
     setBusy(true); setError(null); setNote(null)
     try { await fn(); await load(); setNote(ok || pending); setEdit(null) } catch (e) { setError(e) } finally { setBusy(false) }
   }
-  const toggle = (object, code, active) => run(() => api(`/org/${object}/${encodeURIComponent(code)}/active`, { method: 'POST', body: { active: !active } }), `${code} ${active ? 'deactivated' : 'activated'}.`)
-  const remove = (path, code) => run(() => api(path, { method: 'DELETE' }), `${code} deleted.`)
+  /* Standing rule: nothing is deleted or switched off while child entries depend on it. Every delete, and every
+     deactivation that takes children with it, first shows what it touches. */
+  const [confirm, setConfirm] = useState(null)      // { action, label, code, rows, go }
+  const IMPACT_OBJ = { 'legal-entities': 'legal_entity', 'business-places': 'business_place', plants: 'plant', 'profit-centres': 'profit_centre',
+    'cost-centres': 'cost_centre', 'segments-unit': 'segment', 'segments-product': 'product_group', departments: 'department' }
+  const objOfPath = (path) => { const p = path.split('/'); return p[2] === 'segments' ? `segments-${p[3]}` : p[2] }
+  const toggle = async (object, code, active) => {
+    const flip = (withChildren) => run(() => api(`/org/${object}/${encodeURIComponent(code)}/active`, { method: 'POST', body: { active: !active, withChildren } }),
+      `${code} ${active ? 'deactivated' : 'activated'}.`)
+    if (!active || !IMPACT_OBJ[object]) return flip()
+    setError(null); setNote(null)
+    try {
+      const rows = await api(`/org/impact/${IMPACT_OBJ[object]}/${encodeURIComponent(code)}?action=deactivate`)
+      if (!rows.length) return flip()
+      setEdit(null); setConfirm({ action: 'deactivate', code, rows, go: () => { setConfirm(null); flip(true) } })
+    } catch (e) { setError(e) }
+  }
+  const remove = async (path, code) => {
+    const object = IMPACT_OBJ[objOfPath(path)]
+    const del = () => { setConfirm(null); return run(() => api(path, { method: 'DELETE' }), `${code} deleted.`) }
+    setError(null); setNote(null)
+    try {
+      const rows = object ? await api(`/org/impact/${object}/${encodeURIComponent(code)}?action=delete`) : []
+      setEdit(null); setConfirm({ action: 'delete', code, rows, go: del })
+    } catch (e) { setError(e) }
+  }
   const F = edit?.form || {}
   const setF = (patch) => setEdit({ ...edit, form: { ...edit.form, ...patch } })
   const inp = (k, extra = {}) => ({ value: F[k] ?? '', onChange: (e) => setF({ [k]: extra.upper ? e.target.value.toUpperCase() : e.target.value }), ...(extra.props || {}) })
 
   if (!d || !cat || !gaps) return <div><ErrorBox error={error} /><p className="muted">Loading…</p></div>
+  const def = codeDefs(d, cat)          // definitions for codes shown on their own ("?" on hover)
   const units = d.segments.filter((s) => s.kind === 'unit')
   const products = d.segments.filter((s) => s.kind === 'product')
 
@@ -555,7 +574,7 @@ export function OrgMasters({ ctx }) {
         <thead><tr><SortTh st={st} set={set} k="code">Business place</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="gstin">GSTIN</SortTh><SortTh st={st} set={set} k="state">State</SortTh><th>SAP code</th><th>TDS section</th><th>Address</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
         <tbody>{!rows.length && <Empty cols={9} filtered />}{rows.map((b) => (
           <tr key={b.code} className={!b.active ? 'tint' : ''}>
-            <td><b>{b.code}</b> <span className="muted small">{b.name}</span></td><td>{b.le}</td><td className="mono">{b.gstin}</td>
+            <td><b>{b.code}</b> <span className="muted small">{b.name}</span></td><td><Code c={b.le} tip={def.le(b.le)} /></td><td className="mono">{b.gstin}</td>
             <td>{b.state_code} {states.find((s) => s.code === b.state_code)?.abbr}</td><td className="mono">{b.sap_code || '-'}</td><td className="mono">{b.tds_section || '-'}</td>
             <td className="small">{fmtAddr(b.address) || <span className="muted">-</span>}</td><td><Status active={b.active} /></td>
             <td><RowActions canEdit={canEdit} active={b.active}
@@ -573,11 +592,11 @@ export function OrgMasters({ ctx }) {
         <thead><tr><SortTh st={st} set={set} k="code">Plant</SortTh><SortTh st={st} set={set} k="name">Name</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="bp">GSTIN</SortTh><SortTh st={st} set={set} k="fn">Function</SortTh><SortTh st={st} set={set} k="pc">Profit centre</SortTh><th>Departments</th><SortTh st={st} set={set} k="city">Address</SortTh><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
         <tbody>{!rows.length && <Empty cols={10} filtered />}{rows.map((p) => (
           <tr key={p.code} className={!p.active ? 'tint' : ''}>
-            <td className="mono">{p.code}</td><td>{p.name}</td><td>{p.le}</td><td>{p.business_place}</td>
+            <td className="mono">{p.code}</td><td>{p.name}</td><td><Code c={p.le} tip={def.le(p.le)} /></td><td><Code c={p.business_place} tip={def.bp(p.business_place)} /></td>
             <td>{p.function ? <>{p.function} <span className="muted small">{PLANT_FUNCTIONS[p.function]}</span></> : '-'}</td>
-            <td className="mono">{p.profit_centre ? <>{p.profit_centres.map((c) => <span key={c} className={`chip ${c === p.profit_centre ? 'primary-chip' : ''}`} title={c === p.profit_centre ? 'Primary profit centre' : 'Further line of business'}>{c}{c === p.profit_centre ? ' ★' : ''}</span>)}</>
+            <td className="mono">{p.profit_centre ? <>{p.profit_centres.map((c) => <Code key={c} chip c={c + (c === p.profit_centre ? ' ★' : '')} className={c === p.profit_centre ? 'primary-chip' : ''} tip={def.pc(c)} />)}</>
               : (p.active ? <SevText sev="error" tip="An active plant needs a profit centre: choose its segment and product group">none yet</SevText> : <span className="muted small">none</span>)}</td>
-            <td>{p.departments?.length ? p.departments.map((l) => <span key={l} className="chip" title={cat.departments.find((x) => x.letter === l)?.name}>{l}</span>) : <SevText sev="warning" tip="No departments chosen, so no cost centres are suggested for this plant">none</SevText>}</td>
+            <td>{p.departments?.length ? p.departments.map((l) => <Code key={l} chip c={l} tip={def.dept(l)} />) : <SevText sev="warning" tip="No departments chosen, so no cost centres are suggested for this plant">none</SevText>}</td>
             <td className="small">{fmtAddr(p.address) || <span className="muted">-</span>}</td><td><Status active={p.active} /></td>
             <td><RowActions canEdit={canEdit} active={p.active}
               onEdit={() => { const pc = d.profitCentres.find((x) => x.plant === p.code); setEdit({ kind: 'plant', mode: 'edit', key: p.code, form: { le: p.le, businessPlace: p.business_place, name: p.name, nameTouched: p.name !== autoPlantName(p.function, p.address?.city), function: p.function || '', contactName: p.contact_name || '', contactPhone: p.contact_phone || '', segment: pc?.segment || '', productGroup: pc?.product_group || '', departments: p.departments || [], deptTouched: true, address: p.address || { ...EMPTY_ADDR } } }) }}
@@ -611,12 +630,12 @@ export function OrgMasters({ ctx }) {
         <thead><tr><SortTh st={st} set={set} k="code">Profit centre</SortTh><SortTh st={st} set={set} k="plant">Plant</SortTh><th title="One per plant: carries plant-wide items">Primary</th><SortTh st={st} set={set} k="seg">Segment</SortTh><SortTh st={st} set={set} k="pg">Product group</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="ccs" className="num">Cost centres</SortTh><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
         <tbody>{!rows.length && <Empty cols={9} filtered />}{rows.map((p) => (
           <tr key={p.code} className={!p.active ? 'tint' : ''}>
-            <td><span className="mono"><b>{p.code}</b></span> <span className="muted small">{p.name}</span></td><td className="mono">{p.plant}</td>
+            <td><span className="mono"><b>{p.code}</b></span> <span className="muted small">{p.name}</span></td><td><Code c={p.plant} tip={def.plant(p.plant)} /></td>
             <td>{p.is_primary ? <SevText sev="ok" tip={`Primary profit centre of plant ${p.plant}`}>primary</SevText>
               : canEdit && p.active ? <button className="link small" onClick={() => run(() => api(`/org/profit-centres/${p.code}/primary`, { method: 'POST' }), `${p.code} is now the primary profit centre of plant ${p.plant}.`)}>Make primary</button> : ''}</td>
             <td>{p.segment} <span className="muted small">{units.find((s) => s.code === p.segment)?.name}</span></td>
             <td>{p.product_group} <span className="muted small">{products.find((s) => s.code === p.product_group)?.name}</span></td>
-            <td>{p.le}</td><td className="num">{(() => { const cv = gaps.coverage.find((c) => c.profit_centre === p.code)
+            <td><Code c={p.le} tip={def.le(p.le)} /></td><td className="num">{(() => { const cv = gaps.coverage.find((c) => c.profit_centre === p.code)
               if (!cv) return p.cost_centres
               if (cv.status === 'none' || cv.status === 'only_inactive') return <SevText sev="error" tip="No active cost centre: expense and income cannot be posted to this profit centre">{cv.cc_active}</SevText>
               if (cv.departments_gap.length) return <SevText sev="error" tip={`Departments ${cv.departments_gap.join(', ')} are ticked on plant ${cv.plant} but have no active cost centre`}>{cv.cc_active}</SevText>
@@ -648,7 +667,7 @@ export function OrgMasters({ ctx }) {
         {filtered && <p className="muted small">Clear the search to change the order.</p>}
         <table className="grid">
           <thead><tr><th>Order</th><th>Letter</th><th>Name and definition</th>
-            {d.legalEntities.map((e) => <th key={e.code} className="c" title={e.name}>{e.code}</th>)}
+            {d.legalEntities.map((e) => <th key={e.code} className="c"><Code c={e.code} tip={def.le(e.code)} /></th>)}
             <th className="num">Templates</th><th className="num">Plants</th><th className="num">Cost centres</th><th>Status</th><th></th></tr></thead>
           <tbody>{list.map((x, i) => (
             <tr key={x.letter} className={!x.active ? 'tint' : ''}>
@@ -683,7 +702,7 @@ export function OrgMasters({ ctx }) {
           <tr key={c.code} className={!c.active ? 'tint' : ''}>
             <td><CcCode code={c.code} d={d} cat={cat} /></td>
             <td>{c.name}{c.description ? <div className="muted small">{c.description}</div> : <div className="small"><SevText sev="warning" tip="Add a definition so users know what belongs here">definition missing</SevText></div>}</td>
-            <td>{c.dept_letter ? `${c.dept_letter} · ${c.department}` : '-'}</td><td className="mono">{c.profit_centre}</td>
+            <td>{c.dept_letter ? `${c.dept_letter} · ${c.department}` : '-'}</td><td><Code c={c.profit_centre} tip={def.pc(c.profit_centre)} /></td>
             <td><Status active={c.active} /></td>
             <td><RowActions canEdit={canEdit} active={c.active}
               onToggle={() => toggle('cost-centres', c.code, c.active)} onDelete={() => remove(`/org/cost-centres/${c.code}`, c.code)}
@@ -691,7 +710,7 @@ export function OrgMasters({ ctx }) {
           </tr>))}</tbody>
       </table></>) })()}
     </>),
-    gaps: <StatusReport d={d} gaps={gaps} canEdit={canEdit} openSuggestions={openSuggestions} L={L} onRefresh={() => run(async () => {}, 'Report refreshed.')} />,
+    gaps: <StatusReport d={d} cat={cat} gaps={gaps} canEdit={canEdit} openSuggestions={openSuggestions} L={L} onRefresh={() => run(async () => {}, 'Report refreshed.')} />,
     cat: (() => {
       const plantOf = (pc) => d.plants.find((p) => p.code === pc.plant)
       const fitsPc = (t, pc) => { const pl = plantOf(pc); return (!t.plants?.length || t.plants.includes(pc.plant)) && (!t.unit_segments?.length || t.unit_segments.includes(pc.segment))
@@ -724,11 +743,11 @@ export function OrgMasters({ ctx }) {
               <tr key={t.letter + t.num} className={!t.active ? 'tint' : ''}>
                 <td className="mono"><b>{t.letter}{t.num}</b></td><td>{cat.departments.find((x) => x.letter === t.letter)?.name}</td>
                 <td>{t.name}{t.description ? <div className="muted small">{t.description}</div> : <div className="small"><SevText sev="warning" tip="Add a definition so users know what belongs here">definition missing</SevText></div>}</td>
-                <td>{t.plant_functions?.length ? t.plant_functions.map((c) => <span key={c} className="chip" title={PLANT_FUNCTIONS[c]}>{c}</span>) : <span className="muted">all</span>}</td>
-                <td>{t.unit_segments?.length ? t.unit_segments.map((c) => <span key={c} className="chip" title={units.find((u) => u.code === c)?.name}>{c}</span>) : <span className="muted">all</span>}</td>
-                <td>{t.plants?.length ? t.plants.map((c) => <span key={c} className="chip plant-chip" title={`Only for plant ${c}`}>{c}</span>) : <span className="muted">all</span>}</td>
-                <td className="mono small">{d.profitCentres.filter((p) => fitsPc(t, p)).map((p) => p.plant).filter((x, i, a) => a.indexOf(x) === i).join(' ') || <span className="muted">no plant yet</span>}</td>
-                <td className="mono small">{(() => { const at = d.costCentres.filter((c) => c.code.endsWith(t.letter + t.num) && c.dept_letter === t.letter).map((c) => c.profit_centre); return at.length ? at.join(' ') : <span className="muted">-</span> })()}</td>
+                <td>{t.plant_functions?.length ? t.plant_functions.map((c) => <Code key={c} chip c={c} tip={PLANT_FUNCTIONS[c]} />) : <span className="muted">all</span>}</td>
+                <td>{t.unit_segments?.length ? t.unit_segments.map((c) => <Code key={c} chip c={c} tip={def.seg(c)} />) : <span className="muted">all</span>}</td>
+                <td>{t.plants?.length ? t.plants.map((c) => <Code key={c} chip c={c} className="plant-chip" tip={`Only for plant ${c}: ${def.plant(c) || ''}`} />) : <span className="muted">all</span>}</td>
+                <td className="small">{(() => { const at = d.profitCentres.filter((p) => fitsPc(t, p)).map((p) => p.plant).filter((x, i, a) => a.indexOf(x) === i); return at.length ? at.map((x) => <Code key={x} chip c={x} tip={def.plant(x)} />) : <span className="muted">no plant yet</span> })()}</td>
+                <td className="mono small">{(() => { const at = d.costCentres.filter((c) => c.code.endsWith(t.letter + t.num) && c.dept_letter === t.letter).map((c) => c.profit_centre); return at.length ? at.map((x) => <Code key={x} chip c={x} tip={def.pc(x)} />) : <span className="muted">-</span> })()}</td>
                 <td><Status active={t.active} /></td>
                 <td><RowActions canEdit={canEdit} active={t.active}
                   onEdit={() => setEdit({ kind: 'tpl', mode: 'edit', key: `${t.letter}${t.num}`, form: { letter: t.letter, num: t.num, name: t.name, description: t.description || '', unitSegments: (t.unit_segments || []).join(', '), plantFunctions: t.plant_functions || [], active: t.active, plants: t.plants || [] } })}
@@ -746,7 +765,7 @@ export function OrgMasters({ ctx }) {
                 <tr key={pc.code}>
                   <td><span className="mono"><b>{pc.code}</b></span> <span className="muted small">{pc.name}</span></td>
                   <td>{pc.segment} <span className="muted small">{units.find((u) => u.code === pc.segment)?.name}</span></td>
-                  <td className="small">{codes.length ? codes.map((x) => <span key={x.code} className="chip" title={x.name}>{x.code.slice(-3)}</span>) : <span className="muted">nothing new</span>}</td>
+                  <td className="small">{codes.length ? codes.map((x) => <Code key={x.code} chip c={x.code.slice(-3)} tip={`${x.code}: ${x.name}`} />) : <span className="muted">nothing new</span>}</td>
                   <td>{canEdit && codes.length > 0 && <button className="btn small" onClick={() => generate(pc.code)}>Create {codes.length}</button>}</td>
                 </tr>))}</tbody>
             </table>
@@ -759,11 +778,35 @@ export function OrgMasters({ ctx }) {
     <section>
       <div className="page-head"><h1>Organisation structure <small>OX18</small></h1></div>
       <div className="tabs" role="tablist">
-        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setEdit(null); setNote(null); setError(null) }}>{l}{k === 'gaps' && errors.length > 0 && <span className="badge bad" aria-label={`${errors.length} gaps`}>{errors.length}</span>}{k === 'gaps' && !errors.length && warnings.length > 0 && <span className="badge warn-badge" aria-label={`${warnings.length} warnings`}>{warnings.length}</span>}</button>)}
+        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setEdit(null); setConfirm(null); setNote(null); setError(null) }}>{l}{k === 'gaps' && errors.length > 0 && <span className="badge bad" aria-label={`${errors.length} gaps`}>{errors.length}</span>}{k === 'gaps' && !errors.length && warnings.length > 0 && <span className="badge warn-badge" aria-label={`${warnings.length} warnings`}>{warnings.length}</span>}</button>)}
       </div>
       <p className="muted small tab-help">{TAB_HELP[tab]}</p>
       <ErrorBox error={error} />
       {note && <div className="alert ok">{note}</div>}
+      {confirm && (() => {
+        const blocks = confirm.rows.filter((r) => r.effect === 'blocks'); const withIt = confirm.rows.filter((r) => r.effect === 'with')
+        const verb = confirm.action === 'delete' ? 'Delete' : 'Deactivate'
+        return (
+          <div className="card edit-panel" role="dialog" aria-label={`${verb} ${confirm.code}`}>
+            <div className="row-between"><h3>{verb} <span className="mono">{confirm.code}</span>?</h3><button type="button" className="link" onClick={() => setConfirm(null)}>Close</button></div>
+            {blocks.length > 0 ? (<>
+              <p><SevText sev="error" tip="Child entries must be rolled back before their parent can go">Not yet: roll these back first.</SevText></p>
+              <ul className="impact-list">{blocks.map((r) => <li key={r.kind}><SevIcon sev="error" size={15} tip={`${r.n} ${r.kind} still depend on ${confirm.code}`} align="left" />
+                <span><b>{r.n} {r.kind}</b>{r.codes && <span className="mono small"> · {r.codes}</span>}</span></li>)}</ul>
+              <p className="muted small">Remove or move each of them, then delete again. To stop using {confirm.code} now, deactivate it instead.</p>
+              <div className="actions"><button type="button" className="btn" onClick={() => setConfirm(null)}>Close</button></div>
+            </>) : (<>
+              {withIt.length > 0 ? (<>
+                <p>{confirm.action === 'delete' ? 'These are part of it and are removed with it:' : 'These are below it and will be deactivated with it (reactivating it later does not reactivate them):'}</p>
+                <ul className="impact-list">{withIt.map((r) => <li key={r.kind}><SevIcon sev="warning" size={15} tip={confirm.action === 'delete' ? 'Removed together' : 'Deactivated together'} align="left" />
+                  <span><b>{r.n} {r.kind}</b>{r.codes && <span className="mono small"> · {r.codes}</span>}</span></li>)}</ul>
+              </>) : <p className="muted">Nothing depends on it.{confirm.action === 'delete' ? ' The change is recorded in the audit trail.' : ''}</p>}
+              <div className="actions">
+                <button type="button" className="btn primary danger" disabled={busy} onClick={confirm.go}>{verb}{withIt.length ? ` with ${withIt.reduce((a, r) => a + r.n, 0)} ${confirm.action === 'delete' ? 'parts' : 'below'}` : ''}</button>
+                <button type="button" className="btn" onClick={() => setConfirm(null)}>Cancel</button></div>
+            </>)}
+          </div>)
+      })()}
       {panel}
       {body[tab]}
     </section>

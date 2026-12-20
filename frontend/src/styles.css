@@ -334,3 +334,13 @@ ul.tree .node-kind { font-size: 11px; text-transform: uppercase; letter-spacing:
 ul.tree .node-sub { font-size: 12px; color: #6b7280; margin-left: 4px; }
 ul.tree .node-issues { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; margin-left: 6px; font-size: 12px; }
 .sev-error-text { color: #b42318; } .sev-warning-text { color: #9a5b00; } .sev-info-text { color: #027a48; }
+/* code with a "?" definition */
+.code-tip { display: inline-flex; align-items: center; gap: 3px; }
+.sev.sev-code { width: 14px; height: 14px; border-radius: 50%; background: #e4e8ee; color: #4b5563; font: 700 10px/14px system-ui, sans-serif;
+  justify-content: center; line-height: 14px; }
+.sev.sev-code:hover, .sev.sev-code:focus { background: #2563eb; color: #fff; }
+.chip.code-tip { padding-right: 4px; }
+/* delete / deactivate confirmation */
+.impact-list { margin: 6px 0 10px; padding: 0; list-style: none; }
+.impact-list li { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; }
+.btn.primary.danger { background: #d92d20; border-color: #b42318; color: #fff; }

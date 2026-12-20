@@ -47,11 +47,16 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await row.getByRole('button', { name: 'Deactivate' }).click(); await saved('NEWL deactivated.');
   log('NEWL status:', await row.locator('.status').innerText());
   await row.getByRole('button', { name: 'Delete' }).click();
-  await row.getByRole('button', { name: 'Yes, delete' }).click(); await saved('NEWL deleted.');
+  const dlg = page.getByRole('dialog');
+  log('delete NEWL:', (await dlg.innerText()).replace(/\s+/g, ' ').slice(0, 160));
+  await dlg.getByRole('button', { name: /^Delete/ }).click(); await saved('NEWL deleted.');
   const xyz = page.locator('tr', { has: page.locator('a', { hasText: 'XYZL' }) }).first();
-  await xyz.getByRole('button', { name: 'Delete' }).click(); await xyz.getByRole('button', { name: 'Yes, delete' }).click();
-  await page.waitForSelector('text=ERP-ORG-027');
-  log('XYZL delete refused: ERP-ORG-027');
+  await xyz.getByRole('button', { name: 'Delete' }).click();
+  await page.waitForSelector('[role=dialog] >> text=Not yet: roll these back first.');
+  log('XYZL delete blocked:', (await page.getByRole('dialog').locator('.impact-list').innerText()).replace(/\s+/g, ' ').slice(0, 200));
+  if (await page.getByRole('dialog').getByRole('button', { name: /^Delete/ }).count()) { console.error('ASSERT FAILED: delete offered'); process.exit(1); }
+  await page.screenshot({ path: `${SHOTS}/org-1b-delete-blocked.png`, fullPage: true });
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).first().click();
 
   // product group, plant, profit centre, cost centre
   await tab('Product groups');
@@ -88,9 +93,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
   log('allocated:', (await page.locator('tr', { hasText: '04XZKFH03' }).first().innerText()).replace(/\s+/g, ' ').slice(0, 110));
   await tab('Profit centres');
   const pc = page.locator('tr', { hasText: '04XZKF' });
-  await pc.getByRole('button', { name: 'Delete' }).click(); await pc.getByRole('button', { name: 'Yes, delete' }).click();
-  await page.waitForSelector('text=ERP-ORG-030');
-  log('profit centre in use:', await page.locator('.alert.error, .error').first().innerText().catch(() => 'shown'));
+  await pc.getByRole('button', { name: 'Delete' }).click();
+  await page.waitForSelector('[role=dialog] >> text=Not yet: roll these back first.');
+  log('profit centre in use:', (await page.getByRole('dialog').locator('.impact-list').innerText()).replace(/\s+/g, ' '));
   await page.screenshot({ path: `${SHOTS}/org-2-pc.png`, fullPage: true });
 
   // read-only for the maker

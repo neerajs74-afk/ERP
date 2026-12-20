@@ -64,11 +64,14 @@ SELECT pg_temp.check('Every plant has exactly one primary profit centre',
 
 -- ---------------------------------------------------------------- activate / deactivate
 INSERT INTO plant (plant_id, tenant_id, le_id, bplace_id, code, name, function) VALUES ('c1000000-0000-0000-0000-000000000009', current_tenant(), :XZ, :UP, '09XZ', 'Spare depot', 'CNF');
-UPDATE segment SET active = false WHERE code = 'T' AND kind = 'unit';
+SELECT pg_temp.expect_error('A segment used by active profit centres cannot be deactivated (0017)',
+  $q$UPDATE erp.segment SET active = false WHERE code = 'T' AND kind = 'unit'$q$, 'ERP-ORG-047');
+INSERT INTO segment (segment_id, tenant_id, kind, code, name, description, active)
+  VALUES ('d0000000-0000-0000-0000-000000000099', current_tenant(), 'unit', 'W', 'Spare', 'Unused test segment', false);
 SELECT pg_temp.expect_error('Inactive segment cannot start a profit centre',
   $q$INSERT INTO erp.profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name)
-     VALUES (erp.current_tenant(), 'd0000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000012', 'c1000000-0000-0000-0000-000000000009', '09XZTA', 'x')$q$, 'ERP-ORG-021');
-UPDATE segment SET active = true WHERE code = 'T' AND kind = 'unit';
+     VALUES (erp.current_tenant(), 'd0000000-0000-0000-0000-000000000099', 'd0000000-0000-0000-0000-000000000012', 'c1000000-0000-0000-0000-000000000009', '09XZWA', 'x')$q$, 'ERP-ORG-021');
+DELETE FROM segment WHERE code = 'W';
 UPDATE plant SET active = false WHERE code = '09XZ';
 SELECT pg_temp.expect_error('Inactive plant cannot adopt a profit centre',
   $q$INSERT INTO erp.profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name)
@@ -92,7 +95,12 @@ SELECT set_config('app.user_id', '30000000-0000-0000-0000-000000000001', false);
 SELECT pg_temp.expect_error('Inactive plant blocks posting through its profit centre',
   format('SELECT erp.submit_journal(%L)', (SELECT id FROM d)), 'ERP-FI-025');
 SELECT set_config('app.user_id', '30000000-0000-0000-0000-000000000004', false);
+SELECT pg_temp.check('Deactivating the plant deactivated its profit centre and cost centres (0017)',
+  (SELECT blocked FROM profit_centre WHERE code = '03XZAC') AND NOT EXISTS (SELECT 1 FROM cost_centre WHERE code LIKE '03XZAC%' AND NOT blocked), 'rolled down');
 UPDATE plant SET active = true WHERE code = '03XZ';
+SELECT pg_temp.check('Reactivating the plant leaves its children inactive', (SELECT blocked FROM profit_centre WHERE code = '03XZAC'), 'still inactive');
+UPDATE profit_centre SET blocked = false WHERE code = '03XZAC';
+UPDATE cost_centre SET blocked = false WHERE code LIKE '03XZAC%';
 UPDATE legal_entity SET active = false WHERE code = 'XYZL';
 SELECT set_config('app.user_id', '30000000-0000-0000-0000-000000000001', false);
 SELECT pg_temp.expect_error('Inactive LE refuses new journals',
@@ -100,7 +108,14 @@ SELECT pg_temp.expect_error('Inactive LE refuses new journals',
 SELECT pg_temp.expect_error('Inactive LE refuses submitting an existing draft',
   format('SELECT erp.submit_journal(%L)', (SELECT id FROM d)), 'ERP-FI-026');
 SELECT set_config('app.user_id', '30000000-0000-0000-0000-000000000004', false);
+SELECT pg_temp.check('Deactivating the legal entity rolled down to GSTINs, plants, profit centres and cost centres',
+  NOT EXISTS (SELECT 1 FROM business_place WHERE le_id = :XZ AND active) AND NOT EXISTS (SELECT 1 FROM plant WHERE le_id = :XZ AND active)
+  AND NOT EXISTS (SELECT 1 FROM cost_centre WHERE le_id = :XZ AND NOT blocked), 'all inactive');
 UPDATE legal_entity SET active = true WHERE code = 'XYZL';
+UPDATE business_place SET active = true WHERE le_id = :XZ;
+UPDATE plant SET active = true WHERE le_id = :XZ;
+UPDATE profit_centre SET blocked = false WHERE plant_id IN (SELECT plant_id FROM plant WHERE le_id = :XZ) AND code <> '09XZ';
+UPDATE cost_centre SET blocked = false WHERE le_id = :XZ;
 SELECT set_config('app.user_id', '30000000-0000-0000-0000-000000000001', false);
 SELECT submit_journal(id) FROM d;
 SELECT pg_temp.check('Reactivated LE and plant post again', (SELECT status = 'submitted' FROM journal_header WHERE doc_id = (SELECT id FROM d)), 'submitted');

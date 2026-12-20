@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Post, Put, UnprocessableEntityException, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Post, Put, Query, UnprocessableEntityException, UseGuards } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { z } from 'zod';
 import { AuthGuard, Ctx } from './context';
@@ -76,7 +76,7 @@ const CcIn = z.object({
   entries: z.array(z.string().regex(/^[A-Z][0-9]{2}$/, 'catalogue entry: letter + two digits')).min(1).max(100).optional(),
   department: z.string().regex(/^[A-Z]$/).optional(), num: z.string().regex(/^[0-9]{2}$/).optional(),   // one entry, older form
 }).refine((x) => x.entries || (x.department && x.num), { message: 'choose the catalogue entries to allocate' });
-const ActiveIn = z.object({ active: z.boolean() });
+const ActiveIn = z.object({ active: z.boolean(), withChildren: z.boolean().optional() });   // withChildren: confirm the roll-down
 const DeptIn = z.object({ letter: z.string().regex(/^[A-Z]$/, 'one capital letter'), name: z.string().min(2).max(60), description: z.string().max(400).optional().nullable() });
 
 async function requireMaster(c: PoolClient) {
@@ -102,7 +102,20 @@ async function saveAddress(c: PoolClient, id: string | null, a: Address | null |
 }
 
 /** Delete, turning a foreign-key refusal into "in use; deactivate instead". */
-async function safeDelete(c: PoolClient, what: string, sql: string, args: unknown[]) {
+/** Standing rule: nothing is deleted while child entries depend on it; they are listed so they can be rolled back first. */
+async function blockers(c: PoolClient, object: string, code: string) {
+  return (await c.query(`SELECT kind, n, codes, effect FROM org_impact($1, $2, 'delete') WHERE effect = 'blocks'`, [object, code])).rows;
+}
+
+async function safeDelete(c: PoolClient, what: string, sql: string, args: unknown[], impact?: [string, string]) {
+  if (impact) {
+    const b = await blockers(c, impact[0], impact[1]);
+    if (b.length) {
+      throw new UnprocessableEntityException({ code: 'ERP-ORG-030',
+        message: `${what} cannot be deleted while it has ${b.map((x) => `${x.n} ${x.kind}${x.codes ? ` (${x.codes})` : ''}`).join('; ')}. Roll those back first, or deactivate it instead`,
+        blockers: b });
+    }
+  }
   await c.query('SAVEPOINT del');
   try {
     const r = await c.query(sql, args);
@@ -311,7 +324,7 @@ export class OrgAdminController {
   deleteBplace(@Ctx() ctx: RequestContext, @Param('code') code: string) {
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
-      await safeDelete(c, `GSTIN ${code}`, `DELETE FROM business_place WHERE code = $1`, [code]);
+      await safeDelete(c, `GSTIN ${code}`, `DELETE FROM business_place WHERE code = $1`, [code], ['business_place', code]);
       return { code, deleted: true };
     });
   }
@@ -395,7 +408,7 @@ export class OrgAdminController {
   deletePlant(@Ctx() ctx: RequestContext, @Param('code') code: string) {
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
-      await safeDelete(c, `Plant ${code}`, `DELETE FROM plant WHERE code = $1`, [code]);
+      await safeDelete(c, `Plant ${code}`, `WITH t AS (DELETE FROM plant_department WHERE plant_id = (SELECT plant_id FROM plant WHERE code = $1)) DELETE FROM plant WHERE code = $1`, [code], ['plant', code]);
       return { code, deleted: true };
     });
   }
@@ -427,7 +440,7 @@ export class OrgAdminController {
     const k = z.enum(['unit', 'product']).parse(kind);
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
-      await safeDelete(c, `${k === 'unit' ? 'Segment' : 'Product group'} ${code}`, `DELETE FROM segment WHERE kind = $1 AND code = $2`, [k, code]);
+      await safeDelete(c, `${k === 'unit' ? 'Segment' : 'Product group'} ${code}`, `DELETE FROM segment WHERE kind = $1 AND code = $2`, [k, code], [k === 'unit' ? 'segment' : 'product_group', code]);
       return { code, deleted: true };
     });
   }
@@ -480,7 +493,7 @@ export class OrgAdminController {
   deletePc(@Ctx() ctx: RequestContext, @Param('code') code: string) {
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
-      await safeDelete(c, `Profit centre ${code}`, `DELETE FROM profit_centre WHERE code = $1`, [code]);
+      await safeDelete(c, `Profit centre ${code}`, `DELETE FROM profit_centre WHERE code = $1`, [code], ['profit_centre', code]);
       return { code, deleted: true };
     });
   }
@@ -510,7 +523,7 @@ export class OrgAdminController {
   deleteCc(@Ctx() ctx: RequestContext, @Param('code') code: string) {
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
-      await safeDelete(c, `Cost centre ${code}`, `DELETE FROM cost_centre WHERE code = $1`, [code]);
+      await safeDelete(c, `Cost centre ${code}`, `DELETE FROM cost_centre WHERE code = $1`, [code], ['cost_centre', code]);
       return { code, deleted: true };
     });
   }
@@ -568,15 +581,23 @@ export class OrgAdminController {
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
       await safeDelete(c, `Department ${letter}`,
-        `WITH x AS (DELETE FROM le_department WHERE letter = $1) DELETE FROM cc_department WHERE letter = $1`, [letter]);
+        `WITH x AS (DELETE FROM le_department WHERE letter = $1) DELETE FROM cc_department WHERE letter = $1`, [letter], ['department', letter]);
       return { letter, deleted: true };
     });
   }
 
   // ---------------------------------------------------------------- activate / deactivate (any object)
+  /** What a delete or deactivation of this record touches: blockers to roll back first, and what goes with it. */
+  @Get('impact/:object/:code')
+  impact(@Ctx() ctx: RequestContext, @Param('object') object: string, @Param('code') code: string, @Query('action') action = 'delete') {
+    return this.db.withContext(ctx, async (c) =>
+      (await c.query(`SELECT kind, n, codes, effect FROM org_impact($1, $2, $3)`, [object, code, action])).rows);
+  }
+
   @Post(':object/:code/active')
   setActive(@Ctx() ctx: RequestContext, @Param('object') object: string, @Param('code') code: string, @Body() body: unknown) {
-    const { active } = ActiveIn.parse(body);
+    const { active, withChildren } = ActiveIn.parse(body);
+    const objectOf: Record<string, string> = { 'legal-entities': 'legal_entity', 'business-places': 'business_place', plants: 'plant', 'profit-centres': 'profit_centre' };
     const sql: Record<string, string> = {
       'legal-entities': `UPDATE legal_entity SET active = $2 WHERE code = $1`,
       'business-places': `UPDATE business_place SET active = $2 WHERE code = $1`,
@@ -590,9 +611,19 @@ export class OrgAdminController {
     if (!sql[object]) throw new NotFoundException({ code: 'ERP-ORG-031', message: `unknown object ${object}` });
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
+      // deactivating a parent takes its active children with it: the caller must confirm what that touches
+      let rolledDown: any[] = [];
+      if (!active && objectOf[object]) {
+        rolledDown = (await c.query(`SELECT kind, n, codes FROM org_impact($1, $2, 'deactivate') WHERE effect = 'with'`, [objectOf[object], code])).rows;
+        if (rolledDown.length && !withChildren) {
+          throw new UnprocessableEntityException({ code: 'ERP-ORG-052',
+            message: `Deactivating ${code} also deactivates ${rolledDown.map((x) => `${x.n} ${x.kind} (${x.codes})`).join('; ')}. Confirm to go ahead`,
+            children: rolledDown });
+        }
+      }
       const r = await c.query(sql[object], [code, active]);
       if (!r.rowCount) throw new NotFoundException({ code: 'ERP-ORG-031', message: `${code} not found` });
-      return { code, active };
+      return { code, active, alsoDeactivated: rolledDown };
     });
   }
 }

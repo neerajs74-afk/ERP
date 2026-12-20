@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { applyList, ListBar, SortTh, Empty } from './listtools'
-import { SevIcon, SevText } from './sev'
+import { SevIcon, SevText, Code, codeDefs } from './sev'
 
 /* Organisation status report (OX18, last tab): what is missing in the organisation masters, by legal entity,
    profit centre and department. Red = gap to fix, amber = warning, green = information or fine. */
@@ -64,7 +64,8 @@ function Tile({ sev, value, label, tip, bar }) {
   )
 }
 
-export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }) {
+export function StatusReport({ d, cat, gaps, canEdit, openSuggestions, L, onRefresh }) {
+  const def = codeDefs(d, cat)
   const [sevFilter, setSevFilter] = useState('')
   const pcOf = (code) => d.profitCentres.find((p) => p.code === code)
   const leOf = (g) => {
@@ -76,6 +77,8 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
     if (g.object === 'business_place') return d.businessPlaces.find((b) => b.code === g.code)?.le
     return null
   }
+  const codeTip = (g) => ({ legal_entity: def.le, business_place: def.bp, plant: def.plant, profit_centre: def.pc, cost_centre: def.cc,
+    segment: def.seg, product_group: def.pg, department: def.dept, catalogue_entry: def.entry }[g.object] || (() => null))(g.code)
   const issues = gaps.gaps.map((g) => ({ ...g, le: leOf(g) || '' }))
   const count = (sev, le) => issues.filter((g) => g.severity === sev && (le == null || g.le === le)).length
   const nErr = count('error'), nWarn = count('warning'), nInfo = count('info')
@@ -187,10 +190,10 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
       <p className="muted small">One row per profit centre, one column per department used. Green with a count: covered here. Red (on the plant's primary profit centre): ticked on the plant and no profit centre of the plant has an active cost centre for it.
         Amber: cost centres exist but the department is not ticked on the plant. Green without a count: the department is inactive. A dot: not ticked.</p>
       <table className="grid matrix">
-        <thead><tr><th>Profit centre</th><th>Plant</th>{matrixLetters.map((l) => <th key={l} className="c" title={d.departments.find((x) => x.letter === l)?.name}>{l}</th>)}</tr></thead>
+        <thead><tr><th>Profit centre</th><th>Plant</th>{matrixLetters.map((l) => <th key={l} className="c"><Code c={l} tip={def.dept(l)} /></th>)}</tr></thead>
         <tbody>{gaps.coverage.map((c) => (
           <tr key={c.profit_centre} className={!c.active ? 'tint' : ''}>
-            <td><span className="mono"><b>{c.profit_centre}</b></span> <span className="muted small">{c.name}</span></td><td className="mono">{c.plant}</td>
+            <td><span className="mono"><b>{c.profit_centre}</b></span> <span className="muted small">{c.name}</span></td><td><Code c={c.plant} tip={def.plant(c.plant)} /></td>
             {matrixLetters.map((l) => <td key={l} className="c">{cell(c, l)}</td>)}
           </tr>))}</tbody>
       </table>
@@ -208,11 +211,11 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
           const deptGap = c.status === 'ok' && c.departments_gap.length > 0
           return (
             <tr key={c.profit_centre} className={sev === 'error' || deptGap ? 'gap-row' : !c.active ? 'tint' : ''}>
-              <td><span className="mono"><b>{c.profit_centre}</b></span> <span className="muted small">{c.name}</span></td><td className="mono">{c.plant}</td><td>{c.le}</td>
+              <td><span className="mono"><b>{c.profit_centre}</b></span> <span className="muted small">{c.name}</span></td><td><Code c={c.plant} tip={def.plant(c.plant)} /></td><td><Code c={c.le} tip={def.le(c.le)} /></td>
               <td className="num">{c.cc_active}</td><td className="num">{c.cc_inactive || ''}</td>
-              <td>{c.departments_covered.map((l) => <span key={l} className="chip">{l}</span>)}</td>
-              <td>{c.departments_gap.map((l) => <span key={l} className="chip bad-chip" title={`${l}: active department without a cost centre`}>{l}</span>)}
-                {c.departments_info.map((l) => <span key={l} className="chip" title={`${l}: department inactive`}>{l}</span>)}
+              <td>{c.departments_covered.map((l) => <Code key={l} chip c={l} tip={def.dept(l)} />)}</td>
+              <td>{c.departments_gap.map((l) => <Code key={l} chip className="bad-chip" c={l} tip={`${def.dept(l)} · active, no cost centre at this plant`} />)}
+                {c.departments_info.map((l) => <Code key={l} chip c={l} tip={`${def.dept(l)} · inactive department`} />)}
                 {!c.departments_open.length && <span className="muted small">none</span>}</td>
               <td>{deptGap ? <SevText sev="error" tip={`Departments ${c.departments_gap.join(', ')} are ticked on plant ${c.plant} but have no active cost centre`}>Departments open</SevText>
                 : <SevText sev={sev} tip={tip}>{label}</SevText>}</td>
@@ -231,7 +234,7 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
           <SortTh st={use.st} set={use.set} k="plants" className="num">Plants</SortTh><SortTh st={use.st} set={use.set} k="ccs" className="num">Active cost centres</SortTh><th>Not used by</th><SortTh st={use.st} set={use.set} k="active">Status</SortTh></tr></thead>
         <tbody>{!useRows.length && <Empty cols={7} filtered />}{useRows.map((u) => (
           <tr key={u.letter} className={!u.active ? 'tint' : ''}>
-            <td className="mono"><b>{u.letter}</b></td><td>{u.name}</td><td>{u.legal_entities.join(', ') || <span className="muted">none</span>}</td>
+            <td className="mono"><b>{u.letter}</b></td><td>{u.name}</td><td>{u.legal_entities.length ? u.legal_entities.map((x) => <Code key={x} chip c={x} tip={def.le(x)} />) : <span className="muted">none</span>}</td>
             <td className="num">{u.plants}</td><td className="num">{u.cost_centres}</td>
             <td>{u.active && u.unused_by.length ? <SevText sev="info" tip={`Given to ${u.unused_by.join(', ')} but no plant there ticks it`}>{u.unused_by.join(', ')}</SevText> : <span className="muted small">-</span>}</td>
             <td>{u.active ? <span className="status on">Active</span> : <span className="status off">Inactive</span>}</td>
@@ -258,7 +261,7 @@ export function StatusReport({ d, gaps, canEdit, openSuggestions, L, onRefresh }
             return (
               <tr key={g.object + g.code + g.issue + i}>
                 <td><SevText sev={g.severity} tip={g.fix}>{g.severity === 'error' ? 'Gap' : g.severity === 'warning' ? 'Warning' : 'Information'}</SevText></td>
-                <td className="small">{g.level}. {LEVELS[g.level]}</td><td>{OBJ_LABEL[g.object] || g.object}</td><td className="mono">{g.code}</td><td>{g.le}</td><td>{g.issue}</td><td className="small">{g.fix}</td>
+                <td className="small">{g.level}. {LEVELS[g.level]}</td><td>{OBJ_LABEL[g.object] || g.object}</td><td><Code c={g.code} tip={codeTip(g)} /></td><td><Code c={g.le} tip={def.le(g.le)} /></td><td>{g.issue}</td><td className="small">{g.fix}</td>
                 <td>{canEdit && g.severity === 'error' && (cv ? <button className="link small" onClick={() => openSuggestions(cv.plant, cv.profit_centre)}>Suggest cost centres</button>
                   : g.object === 'plant' && /^Department/.test(g.issue) ? <button className="link small" onClick={() => openSuggestions(g.code)}>Suggest cost centres</button> : null)}</td>
               </tr>)
