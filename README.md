@@ -31,6 +31,7 @@ psql -d erp -f db/migrations/0005_org_coding_segments_cc_templates.sql
 psql -d erp -f db/migrations/0006_structured_periods_material_group.sql
 psql -d erp -f db/migrations/0007_material_master.sql
 psql -d erp -f db/migrations/0008_org_master_details.sql
+psql -d erp -f db/migrations/0009_pin_state_check.sql
 psql -d erp -f db/seed/0001_synthetic_abg.sql
 cd api && npm install
 DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev   # or AUTH_MODE=session MFA_KEY=... COOKIE_SECURE=false

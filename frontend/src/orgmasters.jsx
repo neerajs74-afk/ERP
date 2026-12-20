@@ -24,6 +24,20 @@ const TAB_HELP = {
   cat: 'Standard cost centres by department, copied to a profit centre with “Create from catalogue”.',
 }
 
+// India Post circles: first two PIN digits -> states / UTs they can belong to (same table as the database check)
+const PIN2 = {
+  11: ['07'], 12: ['06'], 13: ['06'], 14: ['03'], 15: ['03'], 16: ['03', '04'], 17: ['02'], 18: ['01'], 19: ['01', '38'],
+  20: ['09'], 21: ['09'], 22: ['09'], 23: ['09'], 24: ['09', '05'], 25: ['09'], 26: ['09', '05'], 27: ['09'], 28: ['09'],
+  30: ['08'], 31: ['08'], 32: ['08'], 33: ['08'], 34: ['08'], 36: ['24'], 37: ['24'], 38: ['24'], 39: ['24', '26'],
+  40: ['27', '30'], 41: ['27'], 42: ['27'], 43: ['27'], 44: ['27'], 45: ['23'], 46: ['23'], 47: ['23'], 48: ['23'], 49: ['22'],
+  50: ['36', '37'], 51: ['37', '36'], 52: ['37', '34'], 53: ['37', '34'], 56: ['29'], 57: ['29'], 58: ['29'], 59: ['29'],
+  60: ['33', '34'], 61: ['33'], 62: ['33'], 63: ['33'], 64: ['33'], 67: ['32'], 68: ['32', '31'], 69: ['32'],
+  70: ['19'], 71: ['19'], 72: ['19'], 73: ['19', '11'], 74: ['19', '35'], 75: ['21'], 76: ['21'], 77: ['21'], 78: ['18'],
+  79: ['12', '17', '14', '15', '13', '16'], 80: ['10', '20'], 81: ['10', '20'], 82: ['10', '20'], 83: ['10', '20'], 84: ['10', '20'], 85: ['10', '20'],
+}
+const pinStates = (pin) => (/^[1-9][0-9]{5}$/.test(pin || '') ? PIN2[pin.slice(0, 2)] || [] : null)
+const autoPlantName = (fn, city) => [fn, (city || '').trim()].filter(Boolean).join('-')
+
 const fmtAddr = (a) => (!a ? '' : [a.line1, a.line2, a.ward, a.taluka && `Taluka ${a.taluka}`, a.district && `Dist. ${a.district}`, a.city, a.region, a.pin, a.country !== 'IN' ? a.country : null].filter(Boolean).join(', '))
 const blankToNull = (v) => (v === '' || v === undefined ? null : v)
 const addrBody = (a) => (!a || !a.line1 ? null : Object.fromEntries(Object.entries(a).map(([k, v]) => [k, k === 'country' ? (v || 'IN') : blankToNull(v)])))
@@ -33,10 +47,23 @@ function Field({ label, children, wide, hint }) {
   return <label className={`field${wide ? ' wide' : ''}`}><span>{label}</span>{children}{hint && <small className="muted">{hint}</small>}</label>
 }
 
-function AddressFields({ value, onChange, states, title }) {
+function AddressFields({ value, onChange, states, title, lockedState, lockNote }) {
   const v = value || EMPTY_ADDR
-  const set = (k) => (e) => onChange({ ...v, [k]: e.target.value })
   const india = (v.country || 'IN') === 'IN'
+  const set = (k) => (e) => onChange({ ...v, [k]: e.target.value })
+  // the GSTIN decides the state; keep it in step
+  useEffect(() => { if (india && lockedState && v.stateCode !== lockedState) onChange({ ...v, stateCode: lockedState }) }, [lockedState, india]) // eslint-disable-line react-hooks/exhaustive-deps
+  const setPin = (e) => {
+    const pin = e.target.value.replace(india ? /\D/g : /[^0-9A-Za-z -]/g, '').slice(0, india ? 6 : 10)
+    const ok = india ? pinStates(pin) : null
+    onChange({ ...v, pin, ...(india && !lockedState && !v.stateCode && ok?.length === 1 ? { stateCode: ok[0] } : {}) })
+  }
+  const ok = india ? pinStates(v.pin) : null
+  const stName = (c) => states.find((s) => s.code === c)?.name || c
+  const pinMsg = !india || !v.pin ? null
+    : ok === null ? (v.pin.length === 6 ? 'not a valid PIN code' : null)
+    : !ok.length ? 'not a valid Indian PIN code'
+    : v.stateCode && !ok.includes(v.stateCode) ? `this PIN belongs to ${ok.map(stName).join(' / ')}, not ${stName(v.stateCode)}` : null
   return (
     <fieldset className="addr">
       <legend>{title}</legend>
@@ -47,11 +74,15 @@ function AddressFields({ value, onChange, states, title }) {
         <Field label="Taluka / tehsil"><input value={v.taluka || ''} onChange={set('taluka')} /></Field>
         <Field label="District"><input value={v.district || ''} onChange={set('district')} /></Field>
         <Field label="City / town"><input value={v.city || ''} onChange={set('city')} /></Field>
-        <Field label="Country"><input className="mono" maxLength={2} value={v.country || 'IN'} onChange={(e) => onChange({ ...v, country: e.target.value.toUpperCase() })} /></Field>
+        <Field label="Country"><input className="mono" maxLength={2} disabled={!!lockedState} value={v.country || 'IN'} onChange={(e) => onChange({ ...v, country: e.target.value.toUpperCase() })} /></Field>
         {india
-          ? <Field label="State"><select value={v.stateCode || ''} onChange={set('stateCode')}><option value="">Choose…</option>{states.map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select></Field>
+          ? <Field label="State" hint={lockedState ? (lockNote || 'set by the GSTIN') : null}>
+              <select value={v.stateCode || ''} disabled={!!lockedState} onChange={set('stateCode')}><option value="">Choose…</option>{states.map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select></Field>
           : <Field label="State / province"><input value={v.region || ''} onChange={set('region')} /></Field>}
-        <Field label={india ? 'PIN code' : 'Postal code'}><input className="mono" maxLength={10} value={v.pin || ''} onChange={set('pin')} /></Field>
+        <label className="field"><span>{india ? 'PIN code' : 'Postal code'}</span>
+          <input className={`mono${pinMsg ? ' invalid' : ''}`} inputMode={india ? 'numeric' : 'text'} maxLength={india ? 6 : 10} value={v.pin || ''} onChange={setPin} />
+          {pinMsg && <small className="bad-text">{pinMsg}</small>}
+        </label>
       </div>
     </fieldset>
   )
@@ -101,9 +132,11 @@ export function OrgMasters({ ctx }) {
 
   const load = () => Promise.all([api('/org/details'), api('/org/cc-catalogue')]).then(([x, c]) => { setD(x); setCat(c) }).catch(setError)
   useEffect(() => { load(); api('/org/states').then(setStates).catch(setError) }, [])
+  let pending = null
+  const setPendingNote = (t) => { pending = t }
   const run = async (fn, ok) => {
     setBusy(true); setError(null); setNote(null)
-    try { await fn(); await load(); if (ok) setNote(ok); setEdit(null) } catch (e) { setError(e) } finally { setBusy(false) }
+    try { await fn(); await load(); setNote(ok || pending); setEdit(null) } catch (e) { setError(e) } finally { setBusy(false) }
   }
   const toggle = (object, code, active) => run(() => api(`/org/${object}/${encodeURIComponent(code)}/active`, { method: 'POST', body: { active: !active } }), `${code} ${active ? 'deactivated' : 'activated'}.`)
   const remove = (path, code) => run(() => api(path, { method: 'DELETE' }), `${code} deleted.`)
@@ -135,10 +168,13 @@ export function OrgMasters({ ctx }) {
         : run(() => api(`/org/business-places/${key}`, { method: 'PUT', body }), `${key} saved.`)
     }
     if (kind === 'plant') {
-      const body = { name: F.name, function: blankToNull(F.function), address: addrBody(F.address), contactName: blankToNull(F.contactName), contactPhone: blankToNull(F.contactPhone) }
+      const body = { name: F.name, function: blankToNull(F.function), address: addrBody(F.address), contactName: blankToNull(F.contactName), contactPhone: blankToNull(F.contactPhone),
+        segment: blankToNull(F.segment), productGroup: blankToNull(F.productGroup) }
+      const code = `${F.number}${d.legalEntities.find((e) => e.code === F.le)?.short_code || ''}`
+      const pcNote = (r) => (r.profitCentre ? ` Profit centre ${r.profitCentre}.` : ' It has no profit centre yet.')
       return mode === 'add'
-        ? run(() => api('/org/plants', { method: 'POST', body: { code: F.code, le: F.le, businessPlace: F.businessPlace, ...body } }), `Plant ${F.code} added. Next: give it its profit centre.`)
-        : run(() => api(`/org/plants/${key}`, { method: 'PUT', body }), `${key} saved.`)
+        ? run(async () => { const r = await api('/org/plants', { method: 'POST', body: { number: F.number, le: F.le, businessPlace: F.businessPlace, ...body } }); setPendingNote(`Plant ${code} added.${pcNote(r)}`) }, null)
+        : run(async () => { const r = await api(`/org/plants/${key}`, { method: 'PUT', body }); setPendingNote(`${key} saved.${pcNote(r)}`) }, null)
     }
     if (kind === 'seg' || kind === 'pg') {
       const k = kind === 'seg' ? 'unit' : 'product'
@@ -221,20 +257,45 @@ export function OrgMasters({ ctx }) {
             <Field label="SAP-style code"><input className="mono" maxLength={4} {...inp('sapCode', { upper: true })} /></Field>
             <Field label="TDS section code"><input className="mono" maxLength={4} {...inp('tdsSection', { upper: true })} /></Field>
           </div>
-          <AddressFields title="Registered address of this GSTIN" value={F.address} states={states} onChange={(a) => setF({ address: a })} />
+          <AddressFields title="Registered address of this GSTIN" value={F.address} states={states} onChange={(a) => setF({ address: a })}
+                         lockedState={/^[0-9]{2}/.test(F.gstin || '') ? F.gstin.slice(0, 2) : null} lockNote="first two digits of the GSTIN" />
         </>)}
-        {edit.kind === 'plant' && (<>
-          <div className="form-grid">
-            <Field label="Legal entity"><select disabled={!isAdd} {...inp('le')}><option value="">Choose…</option>{d.legalEntities.map((e) => <option key={e.code} value={e.code}>{e.code} · {e.name}</option>)}</select></Field>
-            <Field label="GSTIN"><select disabled={!isAdd} {...inp('businessPlace')}><option value="">Choose…</option>{d.businessPlaces.filter((b) => b.le === F.le).map((b) => <option key={b.code} value={b.code}>{b.code} · {b.gstin}</option>)}</select></Field>
-            <Field label="Plant code" hint={`two digits + ${shortOf(F.le) || 'LE short code'}`}><input className="mono" maxLength={4} disabled={!isAdd} {...inp('code', { upper: true })} /></Field>
-            <Field label="Function"><select {...inp('function')}><option value="">-</option>{Object.entries(PLANT_FUNCTIONS).map(([k, v]) => <option key={k} value={k}>{k} · {v}</option>)}</select></Field>
-            <Field label="Name" wide><input {...inp('name')} /></Field>
-            <Field label="Contact person"><input {...inp('contactName')} /></Field>
-            <Field label="Contact phone"><input {...inp('contactPhone')} /></Field>
-          </div>
-          <AddressFields title="Plant address (in the GSTIN's state)" value={F.address} states={states} onChange={(a) => setF({ address: a })} />
-        </>)}
+        {edit.kind === 'plant' && (() => {
+          const short = shortOf(F.le)
+          const gstState = d.businessPlaces.find((b) => b.code === F.businessPlace)?.state_code
+          const setFn = (fn) => setF({ function: fn, ...(F.nameTouched ? {} : { name: autoPlantName(fn, F.address?.city) }) })
+          const setAddr = (a) => setF({ address: a, ...(F.nameTouched ? {} : { name: autoPlantName(F.function, a.city) }) })
+          const pcCode = F.segment && F.productGroup ? `${isAdd ? `${F.number || '··'}${short || '··'}` : edit.key}${F.segment}${F.productGroup}` : null
+          const curPc = !isAdd && d.profitCentres.find((p) => p.plant === edit.key)
+          return (<>
+            <div className="form-grid">
+              <Field label="Legal entity"><select disabled={!isAdd} value={F.le} onChange={(e) => setF({ le: e.target.value, businessPlace: '' })}><option value="">Choose…</option>{d.legalEntities.filter((e) => e.active).map((e) => <option key={e.code} value={e.code}>{e.code} · {e.name}</option>)}</select></Field>
+              <Field label="GSTIN"><select disabled={!isAdd || !F.le} {...inp('businessPlace')}><option value="">Choose…</option>{d.businessPlaces.filter((b) => b.le === F.le && b.active).map((b) => <option key={b.code} value={b.code}>{b.code} · {b.gstin}</option>)}</select></Field>
+              {isAdd
+                ? <label className="field"><span>Plant number</span>
+                    <div className="code-input"><input className="mono" inputMode="numeric" maxLength={2} placeholder="01" value={F.number} onChange={(e) => setF({ number: e.target.value.replace(/\D/g, '').slice(0, 2) })} />
+                      <span className="mono suffix">{short || '··'}</span></div>
+                    <small className="muted">two digits; the short code of {F.le || 'the legal entity'} is added → <b className="mono">{(F.number || '··') + (short || '··')}</b></small></label>
+                : <Field label="Plant code"><input className="mono" disabled value={edit.key} /></Field>}
+              <Field label="Function"><select value={F.function} onChange={(e) => setFn(e.target.value)}><option value="">-</option>{Object.entries(PLANT_FUNCTIONS).map(([k, v]) => <option key={k} value={k}>{k} · {v}</option>)}</select></Field>
+              <label className="field wide"><span>Name</span>
+                <input value={F.name} onChange={(e) => setF({ name: e.target.value, nameTouched: true })} />
+                <small className="muted">{F.nameTouched ? <>typed by hand · <button type="button" className="link small" onClick={() => setF({ nameTouched: false, name: autoPlantName(F.function, F.address?.city) })}>use function-city</button></> : 'built from function and city'}</small></label>
+              <Field label="Contact person"><input {...inp('contactName')} /></Field>
+              <Field label="Contact phone"><input {...inp('contactPhone')} /></Field>
+            </div>
+            <AddressFields title="Plant address" value={F.address} states={states} onChange={setAddr} lockedState={gstState} lockNote="the GSTIN's state" />
+            <fieldset className="addr">
+              <legend>Profit centre this plant adopts</legend>
+              <div className="form-grid">
+                <Field label="Segment (type of business)"><select {...inp('segment')}><option value="">Choose…</option>{units.filter((x) => x.active || x.code === F.segment).map((x) => <option key={x.code} value={x.code}>{x.code} · {x.name}</option>)}</select></Field>
+                <Field label="Product group (product line)"><select {...inp('productGroup')}><option value="">Choose…</option>{products.filter((x) => x.active || x.code === F.productGroup).map((x) => <option key={x.code} value={x.code}>{x.code} · {x.name}</option>)}</select></Field>
+                <div className="field wide"><span>Profit centre</span>
+                  <div className="muted small">{pcCode ? <><b className="mono">{pcCode}</b>{curPc && curPc.code !== pcCode ? ` (now ${curPc.code}; changes only while it has no cost centres)` : ''}</> : curPc ? <b className="mono">{curPc.code}</b> : 'choose both to create it with the plant (or leave empty and add it later)'}</div></div>
+              </div>
+            </fieldset>
+          </>)
+        })()}
         {(edit.kind === 'seg' || edit.kind === 'pg') && (
           <div className="form-grid">
             <Field label="Letter"><input className="mono" maxLength={1} disabled={!isAdd} {...inp('code', { upper: true })} /></Field>
@@ -334,7 +395,7 @@ export function OrgMasters({ ctx }) {
       </table>
     </>),
     plant: (<>
-      <div className="tab-actions">{addBtn('plant', { le: '', businessPlace: '', code: '', name: '', function: '', contactName: '', contactPhone: '', address: { ...EMPTY_ADDR } }, 'Add plant')}</div>
+      <div className="tab-actions">{addBtn('plant', { le: '', businessPlace: '', number: '', name: '', nameTouched: false, function: '', contactName: '', contactPhone: '', segment: '', productGroup: '', address: { ...EMPTY_ADDR } }, 'Add plant')}</div>
       <table className="grid">
         <thead><tr><th>Plant</th><th>Name</th><th>LE</th><th>GSTIN</th><th>Function</th><th>Profit centre</th><th>Address</th><th>Status</th><th></th></tr></thead>
         <tbody>{d.plants.map((p) => (
@@ -344,7 +405,7 @@ export function OrgMasters({ ctx }) {
             <td className="mono">{p.profit_centre || <span className="bad-text small">none yet</span>}</td>
             <td className="small">{fmtAddr(p.address) || <span className="muted">-</span>}</td><td><Status active={p.active} /></td>
             <td><RowActions canEdit={canEdit} active={p.active}
-              onEdit={() => setEdit({ kind: 'plant', mode: 'edit', key: p.code, form: { le: p.le, businessPlace: p.business_place, code: p.code, name: p.name, function: p.function || '', contactName: p.contact_name || '', contactPhone: p.contact_phone || '', address: p.address || { ...EMPTY_ADDR } } })}
+              onEdit={() => { const pc = d.profitCentres.find((x) => x.plant === p.code); setEdit({ kind: 'plant', mode: 'edit', key: p.code, form: { le: p.le, businessPlace: p.business_place, name: p.name, nameTouched: p.name !== autoPlantName(p.function, p.address?.city), function: p.function || '', contactName: p.contact_name || '', contactPhone: p.contact_phone || '', segment: pc?.segment || '', productGroup: pc?.product_group || '', address: p.address || { ...EMPTY_ADDR } } }) }}
               onToggle={() => toggle('plants', p.code, p.active)} onDelete={() => remove(`/org/plants/${p.code}`, p.code)} /></td>
           </tr>))}</tbody>
       </table>
@@ -415,7 +476,7 @@ export function OrgMasters({ ctx }) {
     <section>
       <div className="page-head"><h1>Organisation structure <small>OX18</small></h1></div>
       <div className="tabs" role="tablist">
-        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setEdit(null) }}>{l}</button>)}
+        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setEdit(null); setNote(null); setError(null) }}>{l}</button>)}
       </div>
       <p className="muted small tab-help">{TAB_HELP[tab]}</p>
       <ErrorBox error={error} />

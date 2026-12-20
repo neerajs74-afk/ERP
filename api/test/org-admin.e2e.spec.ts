@@ -78,10 +78,23 @@ describe('Organisation masters: add, change, activate, delete', () => {
     await http().post('/api/v1/org/business-places').set(as(U.fc))
       .send({ code: 'XYZ-MH', le: 'XYZL', gstin: '27XYZPL1234C1Z3', name: 'XYZ Mumbai', sapCode: 'XZ03', address: addr('27', '400001') }).expect(201);
     const code = await http().post('/api/v1/org/plants').set(as(U.fc))
-      .send({ code: '04AB', le: 'XYZL', businessPlace: 'XYZ-MH', name: 'Mumbai depot', function: 'CNF' }).expect(422);
-    expect(code.body.code).toBe('ERP-ORG-002');
+      .send({ number: '4', le: 'XYZL', businessPlace: 'XYZ-MH', name: 'Mumbai depot', function: 'CNF' }).expect(400);
+    expect(code.body.code).toBe('ERP-REQ-001');
+    const pin = await http().post('/api/v1/org/plants').set(as(U.fc))
+      .send({ number: '04', le: 'XYZL', businessPlace: 'XYZ-MH', name: 'CNF-Mumbai', function: 'CNF', address: addr('27', '281001') }).expect(422);
+    expect(pin.body.code).toBe('ERP-ORG-029');
+    expect(pin.body.message).toMatch(/belongs to Uttar Pradesh, not to Maharashtra/);
     await http().post('/api/v1/org/plants').set(as(U.fc))
-      .send({ code: '04XZ', le: 'XYZL', businessPlace: 'XYZ-MH', name: 'Mumbai depot', function: 'CNF', address: addr('27', '400001') }).expect(201);
+      .send({ number: '04', le: 'XYZL', businessPlace: 'XYZ-MH', name: 'CNF-Mumbai', function: 'CNF', address: addr('27', '400001') }).expect(201);
+    const both = await http().post('/api/v1/org/plants').set(as(U.fc))
+      .send({ number: '05', le: 'XYZL', businessPlace: 'XYZ-MH', name: 'TRD-Mumbai', function: 'TRD', segment: 'T', productGroup: 'A', address: addr('27', '400001') }).expect(201);
+    expect(both.body).toEqual({ code: '05XZ', profitCentre: '05XZTA' });
+    const half = await http().put('/api/v1/org/plants/05XZ').set(as(U.fc)).send({ name: 'TRD-Mumbai', segment: 'P' }).expect(422);
+    expect(half.body.code).toBe('ERP-ORG-032');
+    const moved = await http().put('/api/v1/org/plants/05XZ').set(as(U.fc)).send({ name: 'TRD-Mumbai', function: 'TRD', segment: 'P', productGroup: 'A' }).expect(200);
+    expect(moved.body.profitCentre).toBe('05XZPA');
+    await http().delete('/api/v1/org/profit-centres/05XZPA').set(as(U.fc)).expect(200);
+    await http().delete('/api/v1/org/plants/05XZ').set(as(U.fc)).expect(200);
   });
 
   it('adds a segment and product group, and one profit centre per plant', async () => {

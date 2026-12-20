@@ -56,9 +56,12 @@ const BplaceIn = z.object({
   address: AddressIn.nullable().optional(),
 });
 const PlantIn = z.object({
-  code: z.string().regex(/^[0-9]{2}[A-Z0-9]{2}$/, 'two digits + LE short code'), le: z.string(), businessPlace: z.string(),
+  number: z.string().regex(/^[0-9]{2}$/, 'two digits'),                 // the LE short code is added to make the plant code
+  le: z.string(), businessPlace: z.string(),
   name: z.string().min(2).max(80), function: z.enum(['ROF', 'COF', 'PPL', 'PKG', 'CNF', 'TRD', 'ISD', 'HOF']).nullable().optional(),
   address: AddressIn.nullable().optional(), contactName: Contact.contactName, contactPhone: Contact.contactPhone,
+  segment: z.string().regex(/^[A-Z]$/).optional().nullable(),             // profit centre the plant adopts
+  productGroup: z.string().regex(/^[A-Z]$/).optional().nullable(),
 });
 const SegmentIn = z.object({
   code: z.string().regex(/^[A-Z]$/, 'one capital letter'), name: z.string().min(2).max(60), description: opt(z.string().max(300)),
@@ -282,25 +285,52 @@ export class OrgAdminController {
     });
   }
 
-  // ---------------------------------------------------------------- plants
+  // ---------------------------------------------------------------- plants (and the profit centre each adopts)
+  /** Create or change the plant's profit centre: plant + segment + product group. */
+  private async adoptPc(c: PoolClient, plantId: string, segment?: string | null, productGroup?: string | null) {
+    if (!segment && !productGroup) return null;
+    if (!segment || !productGroup) {
+      throw new UnprocessableEntityException({ code: 'ERP-ORG-032', message: 'choose both a segment and a product group for the plant\'s profit centre' });
+    }
+    const parts = (await c.query(
+      `SELECT pl.code AS plant, pl.name AS plant_name, u.segment_id AS u, u.name AS u_name, g.segment_id AS g, g.name AS g_name
+         FROM plant pl, segment u, segment g
+        WHERE pl.plant_id = $1 AND u.kind = 'unit' AND u.code = $2 AND g.kind = 'product' AND g.code = $3`,
+      [plantId, segment, productGroup])).rows[0];
+    if (!parts) throw new NotFoundException({ code: 'ERP-ORG-031', message: 'segment or product group not found' });
+    const code = parts.plant + segment + productGroup;
+    const name = `${parts.plant_name} - ${parts.u_name.toLowerCase()}, ${parts.g_name.toLowerCase()}`.slice(0, 80);
+    const cur = (await c.query(`SELECT pc_id, code FROM profit_centre WHERE plant_id = $1`, [plantId])).rows[0];
+    if (!cur) {
+      await c.query(`INSERT INTO profit_centre (tenant_id, segment_id, product_segment_id, plant_id, code, name)
+                     VALUES (current_tenant(), $1, $2, $3, $4, $5)`, [parts.u, parts.g, plantId, code, name]);
+    } else if (cur.code !== code) {
+      await c.query(`UPDATE profit_centre SET segment_id = $2, product_segment_id = $3, code = $4, name = $5 WHERE pc_id = $1`,
+        [cur.pc_id, parts.u, parts.g, code, name]);
+    }
+    return code;
+  }
+
   @Post('plants')
   addPlant(@Ctx() ctx: RequestContext, @Body() body: unknown) {
     const p = PlantIn.parse(body);
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
       const addr = await saveAddress(c, null, p.address);
-      return (await c.query(
+      const row = (await c.query(
         `INSERT INTO plant (tenant_id, le_id, bplace_id, code, name, function, address_id, contact_name, contact_phone)
-         SELECT current_tenant(), e.le_id, b.bplace_id, $3, $4, $5, $6, $7, $8
-           FROM legal_entity e JOIN business_place b ON b.le_id = e.le_id WHERE e.code = $1 AND b.code = $2 RETURNING code`,
-        [p.le, p.businessPlace, p.code, p.name, p.function ?? null, addr ?? null, p.contactName, p.contactPhone])).rows[0]
-        ?? (() => { throw new NotFoundException({ code: 'ERP-ORG-031', message: `GSTIN ${p.businessPlace} of ${p.le} not found` }); })();
+         SELECT current_tenant(), e.le_id, b.bplace_id, $3 || e.short_code, $4, $5, $6, $7, $8
+           FROM legal_entity e JOIN business_place b ON b.le_id = e.le_id WHERE e.code = $1 AND b.code = $2 RETURNING plant_id, code`,
+        [p.le, p.businessPlace, p.number, p.name, p.function ?? null, addr ?? null, p.contactName, p.contactPhone])).rows[0];
+      if (!row) throw new NotFoundException({ code: 'ERP-ORG-031', message: `GSTIN ${p.businessPlace} of ${p.le} not found` });
+      const profitCentre = await this.adoptPc(c, row.plant_id, p.segment, p.productGroup);
+      return { code: row.code, profitCentre };
     });
   }
 
   @Put('plants/:code')
   changePlant(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
-    const p = PlantIn.pick({ name: true, function: true, address: true, contactName: true, contactPhone: true }).parse(body);
+    const p = PlantIn.pick({ name: true, function: true, address: true, contactName: true, contactPhone: true, segment: true, productGroup: true }).parse(body);
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
       const cur = (await c.query(`SELECT plant_id, address_id FROM plant WHERE code = $1`, [code])).rows[0];
@@ -309,7 +339,8 @@ export class OrgAdminController {
       await c.query(`UPDATE plant SET name = $2, function = $3, contact_name = $4, contact_phone = $5,
                             address_id = CASE WHEN $6::boolean THEN $7::uuid ELSE address_id END WHERE plant_id = $1`,
         [cur.plant_id, p.name, p.function ?? null, p.contactName, p.contactPhone, addr !== undefined, addr ?? null]);
-      return { code, saved: true };
+      const profitCentre = await this.adoptPc(c, cur.plant_id, p.segment, p.productGroup);
+      return { code, profitCentre, saved: true };
     });
   }
 

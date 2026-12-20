@@ -239,3 +239,7 @@ fieldset.addr legend { font-size: 13px; color: #4b5563; padding: 0 4px; }
 .detail-row td { background: #fafbfd; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 textarea { font: inherit; border: 1px solid var(--line, #d1d5db); border-radius: 6px; padding: 6px 8px; width: 100%; }
+.code-input { display: flex; align-items: center; gap: 6px; }
+.code-input input { width: 70px; }
+.code-input .suffix { padding: 6px 10px; background: #f3f4f6; border-radius: 6px; color: #374151; }
+input.invalid { border-color: #dc2626 !important; background: #fef2f2; }
