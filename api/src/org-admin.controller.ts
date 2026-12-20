@@ -135,9 +135,15 @@ export class OrgAdminController {
   @Get('gaps')
   gaps(@Ctx() ctx: RequestContext) {
     return this.db.withContext(ctx, async (c) => ({
-      coverage: (await c.query(`SELECT profit_centre, name, plant, le, active, cc_active, cc_inactive, departments_covered, departments_open, status
+      coverage: (await c.query(`SELECT profit_centre, name, plant, le, active, cc_active, cc_inactive, departments_covered, departments_open,
+                                       departments_gap, departments_info, status
                                   FROM v_pc_coverage ORDER BY profit_centre`)).rows,
       gaps: (await c.query(`SELECT severity, object, code, issue, fix FROM v_org_gaps ORDER BY sort, code`)).rows,
+      departments: (await c.query(`SELECT profit_centre, plant, letter, department, department_active, pc_active, ticked, cc_active, cc_inactive
+                                     FROM v_pc_department ORDER BY profit_centre, letter`)).rows,
+      usage: (await c.query(`SELECT letter, name, active, legal_entities, plants, cost_centres, unused_by
+                               FROM v_department_usage ORDER BY sort_order, letter`)).rows,
+      asOf: new Date().toISOString(),
     }));
   }
 

@@ -227,10 +227,13 @@ UPDATE cc_department SET description = CASE letter
 DELETE FROM le_department WHERE le_id = 'b0000000-0000-0000-0000-000000000002' AND letter IN ('C','F','G','I','J','K');
 
 -- Every profit centre has at least one active cost centre. More cost centres from the catalogue, chosen per plant
--- (the rest stay as suggestions on the plant): packaging plant 02XZ had none.
+-- (the rest stay as suggestions on the plant); each department ticked on a plant has one. Packaging plant 02XZ had none.
 INSERT INTO cost_centre (tenant_id, le_id, pc_id, code, name, description, dept_letter, template_num)
 SELECT pc.tenant_id, pl.le_id, pc.pc_id, s.code, s.name, s.description, s.letter, s.num
   FROM profit_centre pc JOIN plant pl USING (plant_id), cc_suggestions(pc.pc_id) s
  WHERE NOT s.already
-   AND (pc.code, s.letter || s.num) IN (('02XZKE','A01'), ('02XZKE','K01'), ('02XZKE','H02'),
-                                       ('01XZPE','A01'), ('01XZPE','H01'), ('03XZAC','D01'), ('01UVTA','D01'));
+   AND (pc.code, s.letter || s.num) IN (('02XZKE','A01'), ('02XZKE','K01'), ('02XZKE','H02'), ('02XZKE','B02'),
+                                       ('01XZPE','A01'), ('01XZPE','H01'),
+                                       ('03XZAC','D01'), ('03XZAC','E01'), ('03XZAC','F01'), ('03XZAC','G01'), ('03XZAC','I01'), ('03XZAC','J01'),
+                                       ('01UVTA','D01'), ('01UVTA','A01'), ('01UVTA','H01'), ('01UVTA','O01'),
+                                       ('02UVAC','D01'), ('02UVAC','E01'), ('02UVAC','O01'));

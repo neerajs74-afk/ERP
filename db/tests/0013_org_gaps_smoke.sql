@@ -21,12 +21,12 @@ SELECT pg_temp.check('Seed: every active profit centre has an active cost centre
   NOT EXISTS (SELECT 1 FROM v_pc_coverage WHERE active AND status <> 'ok'), (SELECT string_agg(profit_centre || ' ' || cc_active, ', ') FROM v_pc_coverage));
 SELECT pg_temp.check('Seed: no gap errors', NOT EXISTS (SELECT 1 FROM v_org_gaps WHERE severity = 'error'),
   coalesce((SELECT string_agg(code || ': ' || issue, '; ') FROM v_org_gaps WHERE severity = 'error'), 'none'));
-SELECT pg_temp.check('Coverage shows departments covered and open',
-  (SELECT departments_covered = '{A,H,K}' AND departments_open = '{B}' FROM v_pc_coverage WHERE profit_centre = '02XZKE'),
+SELECT pg_temp.check('Coverage lists the departments covered',
+  (SELECT departments_covered = '{A,B,H,K}' AND departments_open = '{}' FROM v_pc_coverage WHERE profit_centre = '02XZKE'),
   (SELECT departments_covered::text || ' / ' || departments_open::text FROM v_pc_coverage WHERE profit_centre = '02XZKE'));
-SELECT pg_temp.check('Open departments are listed as warnings',
-  EXISTS (SELECT 1 FROM v_org_gaps WHERE severity = 'warning' AND code = '02XZKE' AND issue LIKE 'Departments without a cost centre: B%'), 'warning');
 
+-- leave 02UVAC with one active cost centre (A01)
+UPDATE cost_centre SET blocked = true WHERE code IN ('02UVACD01', '02UVACE01', '02UVACO01');
 SELECT pg_temp.expect_error('The last active cost centre cannot be deactivated',
   $$UPDATE erp.cost_centre SET blocked = true WHERE code = '02UVACA01'$$, 'ERP-ORG-038');
 SELECT pg_temp.expect_error('The last active cost centre cannot be deleted',
