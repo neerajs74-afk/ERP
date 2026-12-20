@@ -39,11 +39,20 @@ function Test-PgRunning($bin) {
   return ($LASTEXITCODE -eq 0)
 }
 
+function Test-PgReady($bin) {
+  & (Join-Path $bin 'pg_isready.exe') -h localhost -p $PgPort -q *> $null
+  return ($LASTEXITCODE -eq 0)
+}
+
 function Start-Pg($bin) {
-  if (Test-PgRunning $bin) { Write-Ok "Database already running on port $PgPort"; return }
-  & (Join-Path $bin 'pg_ctl.exe') start -D $PgData -l $PgLog -w -t 60 *> $null
-  if ($LASTEXITCODE -ne 0) { Fail "Database did not start. See $PgLog" }
-  Write-Ok "Database running on port $PgPort"
+  if ((Test-PgRunning $bin) -and (Test-PgReady $bin)) { Write-Ok "Database already running on port $PgPort"; return }
+  # Launched detached: waiting on pg_ctl's output would hang, because the server it starts keeps that output open.
+  Start-Process -FilePath (Join-Path $bin 'pg_ctl.exe') -ArgumentList @('start', '-D', "`"$PgData`"", '-l', "`"$PgLog`"") -WindowStyle Hidden | Out-Null
+  for ($i = 0; $i -lt 60; $i++) {
+    if (Test-PgReady $bin) { Write-Ok "Database running on port $PgPort"; return }
+    Start-Sleep -Seconds 1
+  }
+  Fail "Database did not start within a minute. See $PgLog"
 }
 
 function Invoke-Psql($bin, [string[]]$psqlArgs) {
