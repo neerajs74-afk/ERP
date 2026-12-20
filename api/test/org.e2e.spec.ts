@@ -53,9 +53,9 @@ describe('Organisation structure and cost centre catalogue', () => {
 
   it('generates cost centres from the catalogue for a profit centre', async () => {
     const r = await http().post('/api/v1/org/profit-centres/01XZPE/cost-centres/generate').set(as(U.fc)).expect(201);
-    expect(r.body.created).toBe(2);
+    expect(r.body.created).toBe(7);   // A01 A02 B02 B04 D01 H01 H02; B01 exists already
     const cc = await http().get('/api/v1/org/cost-centres?pc=01XZPE').set(as(U.maker)).expect(200);
-    expect(cc.body.map((c: any) => c.code)).toEqual(['01XZPEA01', '01XZPEB01', '01XZPED01']);
+    expect(cc.body.map((c: any) => c.code)).toEqual(['01XZPEA01', '01XZPEA02', '01XZPEB01', '01XZPEB02', '01XZPEB04', '01XZPED01', '01XZPEH01', '01XZPEH02']);
     expect(cc.body.find((c: any) => c.code === '01XZPED01').department).toBe('Finance & accounts');
     const again = await http().post('/api/v1/org/profit-centres/01XZPE/cost-centres/generate').set(as(U.fc)).expect(201);
     expect(again.body.created).toBe(0);

@@ -196,12 +196,12 @@ export function OrgMasters({ ctx }) {
     }
     if (kind === 'tpl') {
       const unitSegments = (F.unitSegments || '').trim() ? F.unitSegments.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : null
-      return run(() => api('/org/cc-catalogue/templates', { method: 'POST', body: { letter: F.letter, num: F.num, name: F.name, unitSegments } }), `Template ${F.letter}${F.num} saved.`)
+      return run(() => api('/org/cc-catalogue/templates', { method: 'POST', body: { letter: F.letter, num: F.num, name: F.name, unitSegments, active: F.active ?? true } }), `Template ${F.letter}${F.num} saved.`)
     }
   }
   const generate = (pc) => run(async () => {
     const r = await api(`/org/profit-centres/${encodeURIComponent(pc)}/cost-centres/generate`, { method: 'POST', body: {} })
-    setNote(r.created ? `${r.created} cost centres created for ${pc}.` : `${pc} already has every catalogue cost centre.`)
+    setPendingNote(r.created ? `${r.created} cost centres created for ${pc}.` : `${pc} already has every catalogue cost centre.`)
   }, null)
 
   /* ------------------------------------------------ edit panel contents */
@@ -209,7 +209,7 @@ export function OrgMasters({ ctx }) {
     const isAdd = edit.mode === 'add'
     const titles = { group: 'Group details', le: isAdd ? 'New legal entity' : `Legal entity ${edit.key}`, bp: isAdd ? 'New GSTIN' : `GSTIN ${edit.key}`,
       plant: isAdd ? 'New plant' : `Plant ${edit.key}`, seg: isAdd ? 'New segment' : `Segment ${edit.key}`, pg: isAdd ? 'New product group' : `Product group ${edit.key}`,
-      pc: isAdd ? 'New profit centre' : `Profit centre ${edit.key}`, cc: isAdd ? 'New cost centre' : `Cost centre ${edit.key}`, tpl: 'Catalogue template' }
+      pc: isAdd ? 'New profit centre' : `Profit centre ${edit.key}`, cc: isAdd ? 'New cost centre' : `Cost centre ${edit.key}`, tpl: isAdd ? 'New catalogue template' : `Catalogue template ${edit.key}` }
     const shortOf = (le) => d.legalEntities.find((e) => e.code === le)?.short_code || ''
     return (
       <Panel title={titles[edit.kind]} onCancel={() => setEdit(null)} onSave={save} busy={busy}>
@@ -322,8 +322,8 @@ export function OrgMasters({ ctx }) {
           </div>)}
         {edit.kind === 'tpl' && (
           <div className="form-grid">
-            <Field label="Department"><select {...inp('letter')}>{cat.departments.map((x) => <option key={x.letter} value={x.letter}>{x.letter} · {x.name}</option>)}</select></Field>
-            <Field label="Number"><input className="mono" maxLength={2} {...inp('num')} /></Field>
+            <Field label="Department"><select disabled={!isAdd} {...inp('letter')}>{cat.departments.map((x) => <option key={x.letter} value={x.letter}>{x.letter} · {x.name}</option>)}</select></Field>
+            <Field label="Number"><input className="mono" maxLength={2} disabled={!isAdd} value={F.num ?? ''} onChange={(e) => setF({ num: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
             <Field label="Name" wide><input {...inp('name')} /></Field>
             <Field label="Segments (letters, comma separated; empty = all)" wide><input {...inp('unitSegments', { upper: true })} /></Field>
           </div>)}
@@ -454,22 +454,58 @@ export function OrgMasters({ ctx }) {
           </tr>))}</tbody>
       </table>
     </>),
-    cat: (<>
-      <div className="tab-actions">{addBtn('tpl', { letter: 'A', num: '', name: '', unitSegments: '' }, 'Add template')}</div>
-      <table className="grid">
-        <thead><tr><th>Code</th><th>Department</th><th>Name</th><th>Segments</th></tr></thead>
-        <tbody>
-          {!cat.templates.length && <tr><td colSpan={4} className="empty">No templates yet.</td></tr>}
-          {cat.templates.map((t) => <tr key={t.letter + t.num}><td className="mono">{t.letter}{t.num}</td><td>{cat.departments.find((x) => x.letter === t.letter)?.name}</td><td>{t.name}</td><td>{t.unit_segments?.join(', ') || <span className="muted">all</span>}</td></tr>)}
-        </tbody>
-      </table>
-      {canEdit && cat.templates.length > 0 && (
-        <div className="card">
-          <h3>Create from catalogue</h3>
-          <p className="muted small">Copies every template that fits the profit centre's segment, skipping ones it already has.</p>
-          <div className="chips">{d.profitCentres.filter((p) => p.active).map((p) => <button key={p.code} className="btn small" onClick={() => generate(p.code)}>{p.code}</button>)}</div>
-        </div>)}
-    </>),
+    cat: (() => {
+      const fits = (t, seg) => !t.unit_segments?.length || t.unit_segments.includes(seg)
+      const existing = new Set(d.costCentres.map((c) => c.code))
+      const plan = d.profitCentres.filter((p) => p.active).map((p) => ({
+        pc: p, codes: cat.templates.filter((t) => t.active && fits(t, p.segment)).map((t) => ({ code: `${p.code}${t.letter}${t.num}`, name: t.name }))
+          .filter((x) => !existing.has(x.code)),
+      }))
+      const ex = d.profitCentres.find((p) => p.segment === 'P') || d.profitCentres[0]
+      const exT = cat.templates.find((t) => ex && fits(t, ex.segment) && t.unit_segments?.length) || cat.templates[0]
+      return (<>
+        <div className="explain">
+          <b>How the catalogue works.</b> Each template is a standard cost centre for one department (letter) with a two-digit number,
+          limited to the segments it suits. “Create from catalogue” copies every fitting template to a profit centre, naming the cost
+          centre <span className="mono">profit centre + department letter + number</span>.
+          {ex && exT && <> Example: template <span className="mono">{exT.letter}{exT.num}</span> “{exT.name}” ({exT.unit_segments?.join(', ') || 'all segments'}) on
+            profit centre <span className="mono">{ex.code}</span> (segment {ex.segment}) becomes cost centre <b className="mono">{ex.code}{exT.letter}{exT.num}</b>.
+            A template for other segments is skipped for that profit centre, and cost centres that already exist are left alone.</>}
+        </div>
+        <div className="tab-actions">{addBtn('tpl', { letter: 'A', num: '', name: '', unitSegments: '' }, 'Add template')}</div>
+        <table className="grid">
+          <thead><tr><th>Code</th><th>Department</th><th>Name</th><th>Segments</th><th>Fits profit centres</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            {!cat.templates.length && <tr><td colSpan={7} className="empty">No templates yet.</td></tr>}
+            {cat.templates.map((t) => (
+              <tr key={t.letter + t.num} className={!t.active ? 'tint' : ''}>
+                <td className="mono"><b>{t.letter}{t.num}</b></td><td>{cat.departments.find((x) => x.letter === t.letter)?.name}</td><td>{t.name}</td>
+                <td>{t.unit_segments?.length ? t.unit_segments.map((c) => <span key={c} className="chip" title={units.find((u) => u.code === c)?.name}>{c}</span>) : <span className="muted">all</span>}</td>
+                <td className="mono small">{d.profitCentres.filter((p) => fits(t, p.segment)).map((p) => p.code).join(' ') || <span className="muted">none yet</span>}</td>
+                <td><Status active={t.active} /></td>
+                <td><RowActions canEdit={canEdit} active={t.active}
+                  onEdit={() => setEdit({ kind: 'tpl', mode: 'edit', key: `${t.letter}${t.num}`, form: { letter: t.letter, num: t.num, name: t.name, unitSegments: (t.unit_segments || []).join(', '), active: t.active } })}
+                  onToggle={() => run(() => api('/org/cc-catalogue/templates', { method: 'POST', body: { letter: t.letter, num: t.num, name: t.name, unitSegments: t.unit_segments, active: !t.active } }), `Template ${t.letter}${t.num} ${t.active ? 'deactivated' : 'activated'}.`)} /></td>
+              </tr>))}
+          </tbody>
+        </table>
+        {cat.templates.length > 0 && (
+          <div className="card">
+            <h3>Create from catalogue</h3>
+            <p className="muted small">What each profit centre would get now (cost centres it already has are not repeated).</p>
+            <table className="grid">
+              <thead><tr><th>Profit centre</th><th>Segment</th><th>Would create</th><th></th></tr></thead>
+              <tbody>{plan.map(({ pc, codes }) => (
+                <tr key={pc.code}>
+                  <td><span className="mono"><b>{pc.code}</b></span> <span className="muted small">{pc.name}</span></td>
+                  <td>{pc.segment} <span className="muted small">{units.find((u) => u.code === pc.segment)?.name}</span></td>
+                  <td className="small">{codes.length ? codes.map((x) => <span key={x.code} className="chip" title={x.name}>{x.code.slice(-3)}</span>) : <span className="muted">nothing new</span>}</td>
+                  <td>{canEdit && codes.length > 0 && <button className="btn small" onClick={() => generate(pc.code)}>Create {codes.length}</button>}</td>
+                </tr>))}</tbody>
+            </table>
+          </div>)}
+      </>)
+    })(),
   }
 
   return (

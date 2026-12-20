@@ -164,3 +164,25 @@ SELECT m.tenant_id, m.material_id, 'c1000000-0000-0000-0000-000000000001', 'V',
        CASE m.material_type WHEN 'ZROH' THEN 50 END,
        CASE m.material_type WHEN 'ZROH' THEN 'F' ELSE 'E' END
   FROM material m;
+
+-- Cost centre catalogue (invented examples): one list of standard cost centres per department, each limited to the
+-- segments it suits (NULL = every segment). "Create from catalogue" copies the fitting ones to a profit centre as
+-- <profit centre><department letter><number>, e.g. B02 on 01XZPE -> 01XZPEB02.
+INSERT INTO cc_template (tenant_id, letter, num, name, unit_segments) VALUES
+ ('a0000000-0000-0000-0000-000000000001','A','01','General administration', NULL),
+ ('a0000000-0000-0000-0000-000000000001','A','02','Security and housekeeping', ARRAY['P','K']),
+ ('a0000000-0000-0000-0000-000000000001','B','01','Production lines', ARRAY['P']),
+ ('a0000000-0000-0000-0000-000000000001','B','02','Quality control laboratory', ARRAY['P','K']),
+ ('a0000000-0000-0000-0000-000000000001','B','03','Trade desk', ARRAY['T']),
+ ('a0000000-0000-0000-0000-000000000001','B','04','Plant maintenance', ARRAY['P','K']),
+ ('a0000000-0000-0000-0000-000000000001','D','01','Accounts', ARRAY['A']),
+ ('a0000000-0000-0000-0000-000000000001','D','02','Taxation and compliance', ARRAY['A']),
+ ('a0000000-0000-0000-0000-000000000001','E','01','Human resources and payroll', ARRAY['A']),
+ ('a0000000-0000-0000-0000-000000000001','F','01','Information technology', ARRAY['A']),
+ ('a0000000-0000-0000-0000-000000000001','G','01','Legal and secretarial', ARRAY['A']),
+ ('a0000000-0000-0000-0000-000000000001','H','01','Inward logistics and weighbridge', ARRAY['P','K','T']),
+ ('a0000000-0000-0000-0000-000000000001','H','02','Stores', ARRAY['P','K']),
+ ('a0000000-0000-0000-0000-000000000001','I','01','Management office', ARRAY['A']),
+ ('a0000000-0000-0000-0000-000000000001','J','01','Marketing and brand', ARRAY['A','K']),
+ ('a0000000-0000-0000-0000-000000000001','K','01','Filling and packing lines', ARRAY['K']),
+ ('a0000000-0000-0000-0000-000000000001','O','01','Sales office', ARRAY['T','K']);

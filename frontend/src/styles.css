@@ -243,3 +243,5 @@ textarea { font: inherit; border: 1px solid var(--line, #d1d5db); border-radius:
 .code-input input { width: 70px; }
 .code-input .suffix { padding: 6px 10px; background: #f3f4f6; border-radius: 6px; color: #374151; }
 input.invalid { border-color: #dc2626 !important; background: #fef2f2; }
+.explain { background: #f8fafc; border: 1px solid var(--line, #e2e6ee); border-radius: 6px; padding: 10px 12px; font-size: 13px; line-height: 1.5; margin-bottom: 10px; }
+.chip { display: inline-block; font-family: ui-monospace, monospace; font-size: 12px; background: #eef2f7; border-radius: 4px; padding: 1px 6px; margin: 1px 3px 1px 0; }
