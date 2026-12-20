@@ -10,7 +10,7 @@ const ENTITY_TYPES = { company: 'Company (CIN)', llp: 'LLP (LLPIN)', partnership
 const EMPTY_ADDR = { line1: '', line2: '', ward: '', taluka: '', district: '', city: '', stateCode: '', region: '', country: 'IN', pin: '' }
 const TABS = [
   ['group', 'Group'], ['le', 'Legal entities'], ['bp', 'GSTINs'], ['plant', 'Plants'], ['seg', 'Segments'],
-  ['pg', 'Product groups'], ['pc', 'Profit centres'], ['cc', 'Cost centres'], ['cat', 'Cost centre catalogue'],
+  ['pg', 'Product groups'], ['pc', 'Profit centres'], ['dept', 'Departments'], ['cc', 'Cost centres'], ['cat', 'Cost centre catalogue'],
 ]
 const TAB_HELP = {
   group: 'The group is the top of the structure: one implementation, one group currency. Its details print on group-level reports.',
@@ -21,6 +21,7 @@ const TAB_HELP = {
   pg: 'Product groups state the product lines of business (edible oil, agri commodity ...), as set by the implementation in-charge.',
   pc: 'A profit centre is the segment and product group a plant has adopted. Each plant adopts exactly one; its code = plant + segment + product group.',
   cc: 'Cost centres sit under a profit centre: code = profit centre + department letter + two digits.',
+  dept: 'The group keeps one list of departments (functional areas, one letter each; the cost centre\'s two digits are the departments or cost centres within it) and decides which legal entities may use each.',
   cat: 'Standard cost centres by department, copied to a profit centre with “Create from catalogue”.',
 }
 
@@ -207,6 +208,12 @@ export function OrgMasters({ ctx }) {
         ? run(() => api('/org/cost-centres', { method: 'POST', body: { profitCentre: F.profitCentre, department: F.department, num: F.num, name: F.name, description: blankToNull(F.description) } }), `Cost centre ${F.profitCentre}${F.department}${F.num} added.`)
         : run(() => api(`/org/cost-centres/${key}`, { method: 'PUT', body: { name: F.name, description: blankToNull(F.description) } }), `${key} saved.`)
     }
+    if (kind === 'dept') {
+      const body = { name: F.name, description: blankToNull(F.description) }
+      return mode === 'add'
+        ? run(() => api('/org/departments', { method: 'POST', body: { letter: F.letter, ...body } }), `Department ${F.letter} added. Give it to the legal entities that need it.`)
+        : run(() => api(`/org/departments/${key}`, { method: 'PUT', body }), `Department ${key} saved.`)
+    }
     if (kind === 'sug') {
       const r = edit.data
       return run(async () => {
@@ -234,7 +241,7 @@ export function OrgMasters({ ctx }) {
     const isAdd = edit.mode === 'add'
     const titles = { group: 'Group details', le: isAdd ? 'New legal entity' : `Legal entity ${edit.key}`, bp: isAdd ? 'New GSTIN' : `GSTIN ${edit.key}`,
       plant: isAdd ? 'New plant' : `Plant ${edit.key}`, seg: isAdd ? 'New segment' : `Segment ${edit.key}`, pg: isAdd ? 'New product group' : `Product group ${edit.key}`,
-      pc: isAdd ? 'New profit centre' : `Profit centre ${edit.key}`, cc: isAdd ? 'New cost centre' : `Cost centre ${edit.key}`, sug: `Suggested cost centres for plant ${edit.key}`, tpl: isAdd ? 'New catalogue template' : `Catalogue template ${edit.key}` }
+      dept: isAdd ? 'New department' : `Department ${edit.key}`, pc: isAdd ? 'New profit centre' : `Profit centre ${edit.key}`, cc: isAdd ? 'New cost centre' : `Cost centre ${edit.key}`, sug: `Suggested cost centres for plant ${edit.key}`, tpl: isAdd ? 'New catalogue template' : `Catalogue template ${edit.key}` }
     const shortOf = (le) => d.legalEntities.find((e) => e.code === le)?.short_code || ''
     return (
       <Panel title={titles[edit.kind]} onCancel={() => setEdit(null)} onSave={save} busy={busy || (edit.kind === 'sug' && !F.pick?.length)}
@@ -291,7 +298,7 @@ export function OrgMasters({ ctx }) {
           const gstState = d.businessPlaces.find((b) => b.code === F.businessPlace)?.state_code
           const setFn = (fn) => {
             setF({ function: fn, ...(F.nameTouched ? {} : { name: autoPlantName(fn, F.address?.city) }) })
-            if (isAdd && fn && !F.deptTouched) api(`/org/default-departments/${fn}`).then((ds) => setEdit((cur) => cur && cur.kind === 'plant' && !cur.form.deptTouched ? { ...cur, form: { ...cur.form, departments: ds } } : cur)).catch(() => {})
+            if (isAdd && fn && !F.deptTouched) api(`/org/default-departments/${fn}${F.le ? `?le=${F.le}` : ''}`).then((ds) => setEdit((cur) => cur && cur.kind === 'plant' && !cur.form.deptTouched ? { ...cur, form: { ...cur.form, departments: ds } } : cur)).catch(() => {})
           }
           const toggleDept = (l, on) => setF({ deptTouched: true, departments: on ? [...(F.departments || []), l].sort() : (F.departments || []).filter((x) => x !== l) })
           const setAddr = (a) => setF({ address: a, ...(F.nameTouched ? {} : { name: autoPlantName(F.function, a.city) }) })
@@ -318,8 +325,9 @@ export function OrgMasters({ ctx }) {
             <fieldset className="addr">
               <legend>Departments at this plant</legend>
               <p className="muted small" style={{ margin: '0 0 6px' }}>Suggested cost centres come from these departments. {isAdd ? 'Pre-filled from the function; adjust as needed.' : ''}</p>
-              <div className="checks">{cat.departments.map((x) => (
-                <label key={x.letter} className="check-item"><input type="checkbox" checked={(F.departments || []).includes(x.letter)} onChange={(e) => toggleDept(x.letter, e.target.checked)} /> <b className="mono">{x.letter}</b> {x.name}</label>))}</div>
+              <div className="checks">{d.departments.filter((x) => (x.active && x.legal_entities.includes(F.le)) || (F.departments || []).includes(x.letter)).map((x) => (
+                <label key={x.letter} className="check-item" title={x.description || ''}><input type="checkbox" checked={(F.departments || []).includes(x.letter)} onChange={(e) => toggleDept(x.letter, e.target.checked)} /> <b className="mono">{x.letter}</b> {x.name}</label>))}
+                {!F.le && <span className="muted small">choose the legal entity first</span>}</div>
             </fieldset>
             <fieldset className="addr">
               <legend>Profit centre this plant adopts</legend>
@@ -358,6 +366,12 @@ export function OrgMasters({ ctx }) {
             <Field label="Code"><input className="mono" disabled value={`${F.profitCentre || '······'}${F.department || '·'}${F.num || '··'}`} /></Field>
             <Field label="Name" wide><input {...inp('name')} /></Field>
             <Field label="Definition (what this cost centre covers)" wide><textarea rows={2} {...inp('description')} /></Field>
+          </div>)}
+        {edit.kind === 'dept' && (
+          <div className="form-grid">
+            <Field label="Letter" hint="fixed once used: cost centre codes carry it"><input className="mono" maxLength={1} disabled={!isAdd} {...inp('letter', { upper: true })} /></Field>
+            <Field label="Name"><input {...inp('name')} /></Field>
+            <Field label="Definition (what the department covers)" wide><textarea rows={2} {...inp('description')} /></Field>
           </div>)}
         {edit.kind === 'sug' && (() => {
           const r = edit.data
@@ -504,6 +518,44 @@ export function OrgMasters({ ctx }) {
           </tr>))}</tbody>
       </table>
     </>),
+    dept: (() => {
+      const list = d.departments
+      const move = (i, dir) => { const l = list.map((x) => x.letter); const j = i + dir; [l[i], l[j]] = [l[j], l[i]]
+        run(() => api('/org/departments-order', { method: 'PUT', body: { letters: l } }), 'Order saved.') }
+      const giveTo = (le, letter, on) => {
+        const cur = list.filter((x) => x.legal_entities.includes(le)).map((x) => x.letter)
+        const letters = on ? [...cur, letter] : cur.filter((x) => x !== letter)
+        run(() => api(`/org/legal-entities/${le}/departments`, { method: 'PUT', body: { letters } }), `${letter} ${on ? 'given to' : 'withdrawn from'} ${le}.`)
+      }
+      return (<>
+        <div className="explain"><b>Group control.</b> Departments are defined once for the group: one letter each (the functional area), so up to 26;
+          the two digits after the letter in a cost centre code carry up to 100 departments or cost centres within each, e.g. <span className="mono">D01</span> Accounts, <span className="mono">D02</span> Taxation.
+          Tick a legal entity's column to let it use the department; its plants and cost centres can then use it. A department in use at an entity cannot be withdrawn from it.</div>
+        <div className="tab-actions">{addBtn('dept', { letter: '', name: '', description: '' }, 'Add department')}</div>
+        <table className="grid">
+          <thead><tr><th>Order</th><th>Letter</th><th>Name and definition</th>
+            {d.legalEntities.map((e) => <th key={e.code} className="c" title={e.name}>{e.code}</th>)}
+            <th className="num">Templates</th><th className="num">Plants</th><th className="num">Cost centres</th><th>Status</th><th></th></tr></thead>
+          <tbody>{list.map((x, i) => (
+            <tr key={x.letter} className={!x.active ? 'tint' : ''}>
+              <td className="nowrap">{canEdit && <>
+                <button className="link small" disabled={i === 0 || busy} onClick={() => move(i, -1)} aria-label={`Move ${x.letter} up`}>↑</button>
+                <button className="link small" disabled={i === list.length - 1 || busy} onClick={() => move(i, 1)} aria-label={`Move ${x.letter} down`}>↓</button></>}</td>
+              <td className="mono"><b>{x.letter}</b></td>
+              <td>{x.name}{x.description ? <div className="muted small">{x.description}</div> : <div className="bad-text small">definition missing</div>}</td>
+              {d.legalEntities.map((e) => (
+                <td key={e.code} className="c"><input type="checkbox" aria-label={`${x.letter} for ${e.code}`} disabled={!canEdit || busy || (!x.active && !x.legal_entities.includes(e.code))}
+                  checked={x.legal_entities.includes(e.code)} onChange={(ev) => giveTo(e.code, x.letter, ev.target.checked)} /></td>))}
+              <td className="num">{x.templates}</td><td className="num">{x.plants}</td><td className="num">{x.cost_centres}</td>
+              <td><Status active={x.active} /></td>
+              <td><RowActions canEdit={canEdit} active={x.active}
+                onEdit={() => setEdit({ kind: 'dept', mode: 'edit', key: x.letter, form: { letter: x.letter, name: x.name, description: x.description || '' } })}
+                onToggle={() => toggle('departments', x.letter, x.active)} onDelete={() => remove(`/org/departments/${x.letter}`, x.letter)}
+                deleteNote="Only a department with no templates, plants or cost centres" /></td>
+            </tr>))}</tbody>
+        </table>
+      </>)
+    })(),
     cc: (<>
       <div className="explain">A cost centre code reads <span className="cc-code"><span className="seg s0">nn</span><span className="seg s1">cc</span><span className="seg s2">s</span><span className="seg s3">p</span><span className="seg s4">dxx</span></span>:
         plant number · legal entity short code · segment · product group · department letter and number. Hover over a part to see what it stands for.</div>

@@ -38,6 +38,7 @@ beforeAll(async () => {
   psql(`-d ${DB} -f ${root}/db/migrations/0008_org_master_details.sql`);
   psql(`-d ${DB} -f ${root}/db/migrations/0009_pin_state_check.sql`);
   psql(`-d ${DB} -f ${root}/db/migrations/0010_cost_centre_definitions.sql`);
+  psql(`-d ${DB} -f ${root}/db/migrations/0011_group_departments.sql`);
   psql(`-d ${DB} -f ${root}/db/seed/0001_synthetic_abg.sql`);
   process.env.DATABASE_URL = `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`;
   process.env.AUTH_MODE = 'dev';

@@ -207,3 +207,21 @@ UPDATE cost_centre SET description = CASE code
     WHEN '01UVTAB03' THEN 'Agri commodity trading desk at Rajkot: traders and market information.'
     WHEN '02UVACA01' THEN 'Office running costs of the UVW office.' END
  WHERE tenant_id = 'a0000000-0000-0000-0000-000000000001';
+
+-- Group departments (functional areas): definitions, and which legal entities may use them.
+UPDATE cc_department SET description = CASE letter
+    WHEN 'A' THEN 'Running the site and the office: administration, security, housekeeping.'
+    WHEN 'B' THEN 'Core operations of the plant or desk: production lines, laboratory, maintenance, trading.'
+    WHEN 'C' THEN 'Corporate social responsibility spend and programmes.'
+    WHEN 'D' THEN 'Accounting, treasury, taxation and statutory compliance.'
+    WHEN 'E' THEN 'People: hiring, payroll, training, welfare.'
+    WHEN 'F' THEN 'Systems, licences, networks and IT support.'
+    WHEN 'G' THEN 'Company secretarial, legal, contracts and licences.'
+    WHEN 'H' THEN 'Inward and outward logistics, weighbridge, stores and warehousing.'
+    WHEN 'I' THEN 'Directors and senior management.'
+    WHEN 'J' THEN 'Brand, advertising and trade promotion.'
+    WHEN 'K' THEN 'Filling and packing of finished goods.'
+    WHEN 'O' THEN 'Sales team, distributors and order booking.' END
+ WHERE tenant_id = 'a0000000-0000-0000-0000-000000000001';
+-- UVW Trading is a trading company: the group withholds manufacturing, packaging, IT, legal, management, marketing and CSR
+DELETE FROM le_department WHERE le_id = 'b0000000-0000-0000-0000-000000000002' AND letter IN ('C','F','G','I','J','K');

@@ -133,8 +133,9 @@ export class OrgController {
 
   /** The usual departments for a plant function (to pre-fill a new plant). */
   @Get('default-departments/:fn')
-  defaultDepartments(@Ctx() ctx: RequestContext, @Param('fn') fn: string) {
-    return this.db.withContext(ctx, async (c) =>
-      (await c.query(`SELECT default_departments(current_tenant(), $1) AS d`, [fn])).rows[0].d);
+  defaultDepartments(@Ctx() ctx: RequestContext, @Param('fn') fn: string, @Query('le') le?: string) {
+    return this.db.withContext(ctx, async (c) => le
+      ? (await c.query(`SELECT default_departments_le((SELECT le_id FROM legal_entity WHERE code = $1), $2) AS d`, [le, fn])).rows[0].d
+      : (await c.query(`SELECT default_departments(current_tenant(), $1) AS d`, [fn])).rows[0].d);
   }
 }

@@ -76,6 +76,7 @@ const CcIn = z.object({
   description: z.string().max(400).optional().nullable(),
 });
 const ActiveIn = z.object({ active: z.boolean() });
+const DeptIn = z.object({ letter: z.string().regex(/^[A-Z]$/, 'one capital letter'), name: z.string().min(2).max(60), description: z.string().max(400).optional().nullable() });
 
 async function requireMaster(c: PoolClient) {
   if (!(await c.query(`SELECT user_can_any_le(current_app_user(), 'master.manage') AS ok`)).rows[0].ok) {
@@ -165,6 +166,13 @@ export class OrgAdminController {
                                        EXISTS (SELECT 1 FROM journal_line l WHERE l.pc_id = pc.pc_id) AS has_postings
                                   FROM profit_centre pc JOIN segment u ON u.segment_id = pc.segment_id JOIN segment g ON g.segment_id = pc.product_segment_id
                                   JOIN plant pl ON pl.plant_id = pc.plant_id JOIN legal_entity e ON e.le_id = pl.le_id ORDER BY pc.code`),
+        departments: await q(`SELECT d.letter, d.name, d.description, d.sort_order, d.active,
+                                     coalesce((SELECT array_agg(e.code ORDER BY e.code) FROM le_department x JOIN legal_entity e ON e.le_id = x.le_id
+                                                WHERE x.letter = d.letter), '{}') AS legal_entities,
+                                     (SELECT count(*)::int FROM cc_template t WHERE t.tenant_id = d.tenant_id AND t.letter = d.letter) AS templates,
+                                     (SELECT count(*)::int FROM cost_centre c WHERE c.tenant_id = d.tenant_id AND c.dept_letter = d.letter) AS cost_centres,
+                                     (SELECT count(*)::int FROM plant_department p WHERE p.tenant_id = d.tenant_id AND p.letter = d.letter) AS plants
+                                FROM cc_department d ORDER BY d.sort_order, d.letter`),
         costCentres: await q(`SELECT cc.code, cc.name, cc.description, NOT cc.blocked AS active, cc.dept_letter, d.name AS department, pc.code AS profit_centre,
                                      EXISTS (SELECT 1 FROM journal_line l WHERE l.cc_id = cc.cc_id) AS has_postings
                                 FROM cost_centre cc JOIN profit_centre pc ON pc.pc_id = cc.pc_id
@@ -474,6 +482,64 @@ export class OrgAdminController {
     });
   }
 
+  // ---------------------------------------------------------------- departments (group list, per-LE availability)
+  @Post('departments')
+  addDept(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const dp = DeptIn.parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      await c.query(`INSERT INTO cc_department (tenant_id, letter, name, description, sort_order)
+                     SELECT current_tenant(), $1, $2, $3, coalesce(max(sort_order), 0) + 1 FROM cc_department`, [dp.letter, dp.name, dp.description?.trim() || null]);
+      return { letter: dp.letter };
+    });
+  }
+
+  @Put('departments/:letter')
+  changeDept(@Ctx() ctx: RequestContext, @Param('letter') letter: string, @Body() body: unknown) {
+    const dp = DeptIn.omit({ letter: true }).parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const r = await c.query(`UPDATE cc_department SET name = $2, description = $3 WHERE letter = $1`, [letter, dp.name, dp.description?.trim() || null]);
+      if (!r.rowCount) throw new NotFoundException({ code: 'ERP-ORG-031', message: `department ${letter} not found` });
+      return { letter, saved: true };
+    });
+  }
+
+  /** Rearrange: the full list of letters in the new order. */
+  @Put('departments-order')
+  orderDepts(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const { letters } = z.object({ letters: z.array(z.string().regex(/^[A-Z]$/)).min(1).max(26) }).parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      await c.query(`UPDATE cc_department d SET sort_order = x.n FROM unnest($1::char(1)[]) WITH ORDINALITY x(letter, n) WHERE d.letter = x.letter`, [letters]);
+      return { order: letters };
+    });
+  }
+
+  /** Which departments a legal entity may use (replaces the list). */
+  @Put('legal-entities/:code/departments')
+  leDepts(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    const { letters } = z.object({ letters: z.array(z.string().regex(/^[A-Z]$/)).max(26) }).parse(body);
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      const le = (await c.query(`SELECT le_id FROM legal_entity WHERE code = $1`, [code])).rows[0];
+      if (!le) throw new NotFoundException({ code: 'ERP-ORG-031', message: `legal entity ${code} not found` });
+      await c.query(`DELETE FROM le_department WHERE le_id = $1 AND NOT (letter = ANY ($2::char(1)[]))`, [le.le_id, letters]);
+      await c.query(`INSERT INTO le_department (tenant_id, le_id, letter) SELECT current_tenant(), $1, x FROM unnest($2::char(1)[]) x ON CONFLICT DO NOTHING`, [le.le_id, letters]);
+      return { code, letters };
+    });
+  }
+
+  @Delete('departments/:letter')
+  deleteDept(@Ctx() ctx: RequestContext, @Param('letter') letter: string) {
+    return this.db.withContext(ctx, async (c) => {
+      await requireMaster(c);
+      await safeDelete(c, `Department ${letter}`,
+        `WITH x AS (DELETE FROM le_department WHERE letter = $1) DELETE FROM cc_department WHERE letter = $1`, [letter]);
+      return { letter, deleted: true };
+    });
+  }
+
   // ---------------------------------------------------------------- activate / deactivate (any object)
   @Post(':object/:code/active')
   setActive(@Ctx() ctx: RequestContext, @Param('object') object: string, @Param('code') code: string, @Body() body: unknown) {
@@ -486,6 +552,7 @@ export class OrgAdminController {
       'cost-centres': `UPDATE cost_centre SET blocked = NOT $2 WHERE code = $1`,
       'segments-unit': `UPDATE segment SET active = $2 WHERE kind = 'unit' AND code = $1`,
       'segments-product': `UPDATE segment SET active = $2 WHERE kind = 'product' AND code = $1`,
+      departments: `UPDATE cc_department SET active = $2 WHERE letter = $1`,
     };
     if (!sql[object]) throw new NotFoundException({ code: 'ERP-ORG-031', message: `unknown object ${object}` });
     return this.db.withContext(ctx, async (c) => {

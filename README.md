@@ -33,6 +33,7 @@ psql -d erp -f db/migrations/0007_material_master.sql
 psql -d erp -f db/migrations/0008_org_master_details.sql
 psql -d erp -f db/migrations/0009_pin_state_check.sql
 psql -d erp -f db/migrations/0010_cost_centre_definitions.sql
+psql -d erp -f db/migrations/0011_group_departments.sql
 psql -d erp -f db/seed/0001_synthetic_abg.sql
 cd api && npm install
 DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev   # or AUTH_MODE=session MFA_KEY=... COOKIE_SECURE=false
@@ -119,7 +120,10 @@ Add, edit, activate / deactivate and delete for every organisation object:
 - **Profit centre** = the segment + product group a plant adopts; **one per plant**; code = plant + segment + product group.
 - **Cost centre** code reads `nn cc s p d xx`: plant number, LE short code, segment, product group, department letter,
   number. Each cost centre and each catalogue template carries a written definition.
-- **Plant departments**: each plant states the departments it has (pre-filled from its function).
+- **Departments under group control**: the group keeps one list (letter = functional area, up to 26; the cost centre's two
+  digits are up to 100 departments / cost centres within it), with definitions and display order, and gives each legal
+  entity the departments it may use. A department in use at an entity cannot be withdrawn from it.
+- **Plant departments**: each plant states the departments it has, chosen from its legal entity's (pre-filled from its function).
 - **Suggested cost centres**: catalogue templates name the plant functions they suit; a plant is offered the templates
   for its function, its profit centre's segment and its departments, and you tick which to create.
 

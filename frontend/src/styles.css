@@ -251,3 +251,4 @@ input.invalid { border-color: #dc2626 !important; background: #fef2f2; }
 .cc-code .s3 { background: #fdf2d8; } .cc-code .s4 { background: #fde4e4; }
 .checks { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .check-item { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+.nowrap { white-space: nowrap; }
