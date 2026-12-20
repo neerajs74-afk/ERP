@@ -38,6 +38,12 @@ export async function findSession(db: Db, req: any): Promise<{ row: SessionRow; 
  *   must carry X-ERP-Request (blocks cross-site form posts).
  * AUTH_MODE=dev: X-Tenant-Id / X-User-Id headers, for local work and tests only.
  */
+/** The reason a user gives for a change that may need approval (header, URI-encoded, at most 400 characters). */
+function changeReasonOf(h: string | undefined): string {
+  if (!h) return '';
+  try { return decodeURIComponent(h).trim().slice(0, 400); } catch { return ''; }
+}
+
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(private readonly db: Db) {}
@@ -45,6 +51,7 @@ export class AuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest();
     const requestId = req.header('x-request-id') ?? randomUUID();
+    const changeReason = changeReasonOf(req.header('x-change-reason'));
 
     if (authMode() === 'dev') {
       const tenantId = req.header('x-tenant-id');
@@ -52,7 +59,7 @@ export class AuthGuard implements CanActivate {
       if (!UUID.test(tenantId ?? '') || !UUID.test(userId ?? '')) {
         throw new UnauthorizedException({ code: 'ERP-AUTH-000', message: 'X-Tenant-Id and X-User-Id headers are required' });
       }
-      const ctx: RequestContext = { tenantId, userId, requestId, clientIp: req.ip };
+      const ctx: RequestContext = { tenantId, userId, requestId, clientIp: req.ip, changeReason };
       const ok = await this.db.withContext(ctx, async (c) =>
         (await c.query('SELECT 1 FROM app_user WHERE user_id = $1 AND active', [userId])).rowCount === 1);
       if (!ok) throw new UnauthorizedException({ code: 'ERP-AUTH-000', message: 'Unknown or inactive user for this tenant' });
@@ -68,7 +75,7 @@ export class AuthGuard implements CanActivate {
     if (s.row.needs_mfa && !s.row.mfa_passed) {
       throw new UnauthorizedException({ code: 'ERP-AUTH-005', message: 'Second factor required', next: s.row.mfa_enrolled ? 'mfa' : 'enroll' });
     }
-    req.ctx = { tenantId: s.row.tenant_id, userId: s.row.user_id, requestId, clientIp: req.ip } as RequestContext;
+    req.ctx = { tenantId: s.row.tenant_id, userId: s.row.user_id, requestId, clientIp: req.ip, changeReason } as RequestContext;
     return true;
   }
 }

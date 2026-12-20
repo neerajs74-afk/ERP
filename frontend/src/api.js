@@ -27,6 +27,13 @@ let authMode = null;
 export const setAuthMode = (m) => { authMode = m };
 export const getAuthMode = () => authMode;
 
+/* A reason for a change that may need approval (sensitive fields, migration 0020), sent with the next saves,
+   and the approval requests the last save raised. */
+let changeReason = ''
+let lastApproval = null
+export const setChangeReason = (r) => { changeReason = (r || '').trim() }
+export const takeApproval = () => { const a = lastApproval; lastApproval = null; return a }
+
 export async function api(path, { method = 'GET', body, session } = {}) {
   const s = authMode === 'dev' ? (session || loadSession()) : null;
   const res = await fetch(`/api/v1${path}`, {
@@ -36,6 +43,7 @@ export async function api(path, { method = 'GET', body, session } = {}) {
       'content-type': 'application/json',
       'x-erp-request': '1',
       ...(s && s.tenantId ? { 'x-tenant-id': s.tenantId, 'x-user-id': s.userId } : {}),
+      ...(changeReason && method !== 'GET' ? { 'x-change-reason': encodeURIComponent(changeReason) } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -43,6 +51,7 @@ export async function api(path, { method = 'GET', body, session } = {}) {
   let data = null;
   try { data = text ? JSON.parse(text) : null } catch { data = { message: text } }
   if (!res.ok) throw new ApiError(res.status, data);
+  if (data && data.approvalRequested) lastApproval = [...(lastApproval || []), ...data.approvalRequested];
   return data;
 }
 

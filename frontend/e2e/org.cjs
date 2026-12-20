@@ -86,6 +86,38 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: `${SHOTS}/org-1d-authority-change.png`, fullPage: true });
   await page.locator('.change-card', { hasText: 'Change 1' }).getByRole('button', { name: 'Withdraw change' }).click();
   await page.waitForSelector('.alert.ok:has-text("Change 1 withdrawn")');
+  // maker / checker for profit-centre changes: propose, clear the reviews, it takes effect
+  await page.getByRole('combobox', { name: 'Profit centre edit' }).selectOption('second_person');
+  await pd.locator('textarea').fill('Profit centre changes need a checker');
+  await pd.getByRole('button', { name: 'Propose change' }).click(); await page.waitForSelector('.alert.ok:has-text("provisional")');
+  const card2 = page.locator('.change-card', { hasText: 'Change 2' });
+  while (await card2.getByRole('button', { name: 'Mark done' }).count()) {
+    await card2.locator('input[aria-label^="Note for follow-up"]').first().fill('Roles split');
+    await card2.getByRole('button', { name: 'Mark done' }).first().click(); await page.waitForSelector('.alert.ok:has-text("Follow-up action cleared")');
+  }
+  if (!/Effective/.test(await page.locator('.change-card', { hasText: 'Change 2' }).innerText())) { console.error('ASSERT FAILED: change 2 not effective'); process.exit(1); }
+  log('sensitive fields:', (await page.locator('tr', { hasText: 'Legal entity' }).filter({ hasText: 'Legal name' }).first().innerText()).replace(/\s+/g, ' ').slice(0, 160));
+  log('serial gaps:', (await page.locator('.report-section', { has: page.locator('h3', { hasText: 'Serial-number gaps' }) }).locator('tbody').innerText()).replace(/\s+/g, ' ').slice(0, 160));
+
+  // the MDM manager changes a profit centre's validity: it waits; the name is saved at once
+  await switchTo('Meera MDM Manager'); await tab('Profit centres');
+  await page.locator('tr', { hasText: '01UVTA' }).first().getByRole('button', { name: 'Edit' }).click();
+  await field('Valid to').fill('2031-03-31'); await field('Name').fill('Trading UV');
+  await panel.getByRole('button', { name: 'Save' }).click();
+  await page.waitForSelector('.alert.error, [role=alert]');
+  log('no reason:', (await page.locator('.alert.error, [role=alert]').first().innerText()).slice(0, 160));
+  await page.getByRole('textbox', { name: 'Reason for the change' }).fill('Line closes after FY 2030-31');
+  await panel.getByRole('button', { name: 'Save' }).click(); await page.waitForSelector('.alert.ok:has-text("waiting for approval")');
+  log('saved:', await page.locator('.alert.ok').innerText());
+  await page.locator('tr', { hasText: '01UVTA' }).first().getByRole('button', { name: 'Edit' }).click();
+  log('pending on the record:', (await panel.innerText()).replace(/\s+/g, ' ').slice(0, 220)); await page.screenshot({ path: `${SHOTS}/org-1e0-pending.png` });
+  await panel.getByRole('button', { name: 'Close' }).first().click();
+  await switchTo('Rohan ERP Controller'); await page.getByRole('tab', { name: /Governance/ }).click();
+  const crq = page.locator('tr', { hasText: '01UVTA' }).first();
+  log('change request:', (await crq.innerText()).replace(/\s+/g, ' ').slice(0, 220));
+  await page.screenshot({ path: `${SHOTS}/org-1e-change-request.png`, fullPage: true });
+  await crq.getByRole('button', { name: 'Approve' }).click(); await page.waitForSelector('.alert.ok:has-text("changed (Valid to)")');
+  log('approved:', await page.locator('.alert.ok').innerText());
   await switchTo('Farhan Controller'); await tab('Legal entities');
   if (await page.locator('tr', { hasText: 'NEWL' }).count()) { console.error('ASSERT FAILED: NEWL still listed'); process.exit(1); }
 

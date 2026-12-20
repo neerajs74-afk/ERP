@@ -35,14 +35,14 @@ SELECT pg_temp.check('Impacted users are listed: everyone who edits profit centr
   (SELECT string_agg(u.display_name, ', ' ORDER BY u.display_name) FROM md_followup f JOIN app_user u USING (user_id)
     WHERE f.change_id = (SELECT id FROM ch) AND f.kind = 'user_review') = 'Arjun Admin, Farhan Controller, Meera MDM Manager',
   (SELECT string_agg(u.display_name, ', ' ORDER BY u.display_name) FROM md_followup f JOIN app_user u USING (user_id) WHERE f.change_id = (SELECT id FROM ch) AND f.kind = 'user_review'));
-SELECT pg_temp.check('Requester and approver per entity are already in place (cleared automatically); the edit workflow is not',
-  (SELECT bool_and(cleared) FROM md_followup WHERE change_id = (SELECT id FROM ch) AND kind IN ('requester', 'approver'))
-  AND NOT (SELECT cleared FROM md_followup WHERE change_id = (SELECT id FROM ch) AND kind = 'workflow'),
+SELECT pg_temp.check('Requester, approver per entity and the edit workflow are in place (cleared automatically); reviews remain',
+  (SELECT bool_and(cleared) FROM md_followup WHERE change_id = (SELECT id FROM ch) AND kind IN ('requester', 'approver', 'workflow'))
+  AND NOT (SELECT bool_or(cleared) FROM md_followup WHERE change_id = (SELECT id FROM ch) AND kind = 'user_review'),
   (SELECT string_agg(kind || '=' || cleared, ', ' ORDER BY seq) FROM md_followup WHERE change_id = (SELECT id FROM ch)));
 SELECT pg_temp.expect_error('No second change on the same setting while follow-ups remain',
   $$SELECT erp.propose_policy_change('profit_centre', 'edit', false, 'single', 'Stop edits altogether')$$, 'ERP-MDM-012');
 SELECT pg_temp.expect_error('An automatic follow-up cannot be ticked off by hand',
-  format('SELECT erp.clear_followup(%L, %L)', (SELECT followup_id FROM md_followup WHERE change_id = (SELECT id FROM ch) AND kind = 'workflow'), 'done'), 'ERP-MDM-015');
+  format('SELECT erp.clear_followup(%L, %L)', (SELECT followup_id FROM md_followup WHERE change_id = (SELECT id FROM ch) AND kind = 'requester' LIMIT 1), 'done'), 'ERP-MDM-015');
 SELECT pg_temp.expect_error('Clearing a review needs a note',
   format('SELECT erp.clear_followup(%L, %L)', (SELECT followup_id FROM md_followup WHERE change_id = (SELECT id FROM ch) AND kind = 'user_review' LIMIT 1), ''), 'ERP-MDM-016');
 
@@ -56,14 +56,16 @@ SELECT pg_temp.check('Once its follow-ups are cleared the second change is effec
   AND (SELECT authority FROM md_action_policy WHERE record_type = 'segment' AND action = 'delete') = 'single'
   AND (SELECT status FROM md_policy_change WHERE change_id = (SELECT id FROM ch)) = 'provisional', 'incremental');
 
--- the first change: reviews cleared, but the workflow for edits does not exist yet, so it stays provisional
-SELECT clear_followup(followup_id, 'Discussed; roles to be split') FROM md_followup WHERE change_id = (SELECT id FROM ch) AND kind = 'user_review' ORDER BY seq;
-SELECT pg_temp.check('A change stays provisional while any follow-up is open',
-  (SELECT status FROM md_policy_change WHERE change_id = (SELECT id FROM ch)) = 'provisional', 'still provisional');
-SELECT withdraw_policy_change((SELECT id FROM ch), 'Wait until the edit workflow is built');
-SELECT pg_temp.check('A withdrawn change leaves the setting as it was and frees the setting',
-  (SELECT authority FROM md_action_policy WHERE record_type = 'profit_centre' AND action = 'edit') = 'single'
-  AND (SELECT status FROM md_policy_change WHERE change_id = (SELECT id FROM ch)) = 'withdrawn', 'withdrawn');
+-- the first change: once the reviews are cleared it is effective (the edit workflow exists since 0020)
+SELECT clear_followup(followup_id, 'Discussed; roles split') FROM md_followup WHERE change_id = (SELECT id FROM ch) AND kind = 'user_review' ORDER BY seq;
+SELECT pg_temp.check('A change stays provisional until every follow-up is cleared, then takes effect',
+  (SELECT status FROM md_policy_change WHERE change_id = (SELECT id FROM ch)) = 'effective'
+  AND (SELECT authority FROM md_action_policy WHERE record_type = 'profit_centre' AND action = 'edit') = 'second_person', 'effective');
+CREATE TEMP TABLE chw AS SELECT (propose_policy_change('plant', 'edit', false, 'single', 'Freeze plant changes for audit')).change_id AS id;
+SELECT withdraw_policy_change((SELECT id FROM chw), 'Not needed after all');
+SELECT pg_temp.check('A withdrawn change leaves the setting as it was',
+  (SELECT allowed FROM md_action_policy WHERE record_type = 'plant' AND action = 'edit')
+  AND (SELECT status FROM md_policy_change WHERE change_id = (SELECT id FROM chw)) = 'withdrawn', 'withdrawn');
 
 -- requester missing in an entity: the change waits until the role is given
 SELECT set_config('app.user_id', '30000000-0000-0000-0000-000000000005', false);    -- super admin manages users

@@ -50,7 +50,7 @@ CREATE TEMP TABLE rq AS SELECT (request_md_change('segment', 'Z', 'delete', 'Not
 SELECT pg_temp.expect_error('Only one pending request per record and action',
   $$SELECT erp.request_md_change('segment', 'Z', 'delete', 'Not needed any more')$$, 'duplicate key');
 SELECT pg_temp.expect_error('The requester cannot approve',
-  format('SELECT erp.decide_md_change(%L, true, NULL)', (SELECT id FROM rq)), 'ERP-MDM-007');
+  format('SELECT erp.decide_md_change(%L, true, NULL)', (SELECT id FROM rq)), 'ERP-MDM-008');
 SELECT set_config('app.user_id', :CTL, false);
 SELECT pg_temp.expect_error('Rejecting needs a reason', format('SELECT erp.decide_md_change(%L, false, NULL)', (SELECT id FROM rq)), 'ERP-MDM-009');
 SELECT decide_md_change((SELECT id FROM rq), false, 'Keep it for the new business');

@@ -41,7 +41,7 @@ describe('Master-data governance: requests, record types, validity, history, ret
     expect(req.body).toMatchObject({ requested: true, request: { recordType: 'segment', code: 'Z', status: 'pending' } });
     const id = req.body.request.id;
     const self = await http().post(`/api/v1/mdm/requests/${id}/approve`).set(as(U.mdm)).send({}).expect(422);
-    expect(self.body.code).toBe('ERP-MDM-007');
+    expect(self.body.code).toBe('ERP-MDM-008');
     let list = await http().get('/api/v1/mdm/requests?status=pending').set(as(U.ctl)).expect(200);
     expect(list.body[0]).toMatchObject({ record_code: 'Z', requested_by: 'Meera MDM Manager', status: 'pending' });
     const noNote = await http().post(`/api/v1/mdm/requests/${id}/reject`).set(as(U.ctl)).send({}).expect(422);
@@ -114,5 +114,34 @@ describe('Master-data governance: requests, record types, validity, history, ret
     const r = await http().post('/api/v1/org/cost-centres/02XZKEH02/active').set(as(U.fc)).send({ active: false }).expect(422);
     expect(r.body.code).toBe('ERP-ORG-053');
     expect(r.body.message).toMatch(/1 unposted document/);
+  });
+
+  it('sends sensitive changes for approval once edits need a second person, keeping the current values live', async () => {
+    // switch cost-centre edits to maker / checker through the controlled route (0019)
+    const ch = await http().put('/api/v1/mdm/policies/cost_centre/edit').set(as(U.ctl)).send({ allowed: true, authority: 'second_person', reason: 'Cost centre changes need a checker' }).expect(200);
+    let list = await http().get('/api/v1/mdm/policy-changes').set(as(U.ctl)).expect(200);
+    for (const f of list.body.find((x: any) => x.id === ch.body.id).followups.filter((x: any) => !x.cleared && !x.auto)) {
+      await http().post(`/api/v1/mdm/followups/${f.id}/clear`).set(as(U.ctl)).send({ note: 'Roles split' }).expect(201);
+    }
+    list = await http().get('/api/v1/mdm/policy-changes').set(as(U.ctl)).expect(200);
+    expect(list.body.find((x: any) => x.id === ch.body.id).status).toBe('effective');
+
+    const cc = psql(`-d ${DB} -c "SELECT code FROM erp.cost_centre ORDER BY code LIMIT 1"`);
+    const noReason = await http().put(`/api/v1/org/cost-centres/${cc}/validity`).set(as(U.mdm)).send({ validTo: '2030-03-31' }).expect(422);
+    expect(noReason.body.code).toBe('ERP-MDM-021');
+    const sent = await http().put(`/api/v1/org/cost-centres/${cc}/validity`).set({ ...as(U.mdm), 'x-change-reason': encodeURIComponent('Closes with the line in FY 2029-30') })
+      .send({ validTo: '2030-03-31' }).expect(200);
+    expect(sent.body.approvalRequested).toEqual([expect.objectContaining({ action: 'edit', fields: 'Valid to' })]);
+    expect(sent.body.valid_to).toBeNull();                           // the approved (current) value stays live
+    const rq = (await http().get('/api/v1/mdm/requests').set(as(U.ctl)).expect(200)).body.find((r: any) => r.no === sent.body.approvalRequested[0].no);
+    expect(rq).toEqual(expect.objectContaining({ action: 'edit', fields: 'Valid to', status: 'pending' }));
+    expect(rq.payload.valid_to.new).toBe('2030-03-31');
+    await http().post(`/api/v1/mdm/requests/${rq.id}/approve`).set(as(U.ctl)).send({}).expect(201);
+    expect(psql(`-d ${DB} -c "SELECT valid_to FROM erp.cost_centre WHERE code = '${cc}'"`)).toBe('2030-03-31');
+
+    const fields = await http().get('/api/v1/mdm/fields').set(as(U.fc)).expect(200);
+    expect(fields.body).toContainEqual({ record_type: 'legal_entity', field: 'name', label: 'Legal name', sensitive: true });
+    const gaps = await http().get('/api/v1/mdm/serial-gaps').set(as(U.fc)).expect(200);
+    expect(gaps.body).toContainEqual(expect.objectContaining({ record_type: 'segment', code: 'Z' }));     // deleted in the first test
   });
 });

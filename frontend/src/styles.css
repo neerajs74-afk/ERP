@@ -353,3 +353,8 @@ tr.same-event td { border-top-color: transparent; }
 .change-card.provisional { border-color: #f5c97a; }
 .change-card.withdrawn { opacity: .75; }
 .change-card .fu-task { flex: 1; }
+.change-list { margin: 2px 0 0; padding-left: 16px; }
+.change-list li { margin: 1px 0; }
+.reason-field { margin-top: 10px; }
+.chip.warn-chip { background: #fff4e0; border-color: #f5c97a; }
+.chip.label { font-family: inherit; }

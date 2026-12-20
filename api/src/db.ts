@@ -6,6 +6,7 @@ export interface RequestContext {
   userId: string;
   requestId: string;
   clientIp?: string;
+  changeReason?: string;
 }
 
 /**
@@ -38,10 +39,21 @@ export class Db implements OnModuleDestroy {
                 set_config('app.tenant_id', $1, true),
                 set_config('app.user_id', $2, true),
                 set_config('app.request_id', $3, true),
-                set_config('app.client_ip', $4, true)`,
-        [ctx.tenantId, ctx.userId, ctx.requestId, ctx.clientIp ?? ''],
+                set_config('app.client_ip', $4, true),
+                set_config('erp.change_reason', $5, true),
+                set_config('erp.md_requested', '', true)`,
+        [ctx.tenantId, ctx.userId, ctx.requestId, ctx.clientIp ?? '', ctx.changeReason ?? ''],
       );
-      const result = await fn(client);
+      let result: any = await fn(client);
+      // a save whose sensitive fields went for approval says so (see migration 0020)
+      const asked = (await client.query(`SELECT current_setting('erp.md_requested', true) AS v`)).rows[0]?.v;
+      if (asked && result && typeof result === 'object' && !Array.isArray(result)) {
+        const approvalRequested = String(asked).split(',').map((x) => { const [no, action, ...what] = x.split(':'); return { no: Number(no), action, fields: what.join(':') }; });
+        result = { ...result, approvalRequested };
+      } else if (asked && (result === undefined || result === null)) {
+        const approvalRequested = String(asked).split(',').map((x) => { const [no, action, ...what] = x.split(':'); return { no: Number(no), action, fields: what.join(':') }; });
+        result = { approvalRequested };
+      }
       await client.query('COMMIT');
       return result;
     } catch (e) {

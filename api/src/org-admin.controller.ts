@@ -268,7 +268,7 @@ export class OrgAdminController {
          reg !== undefined, reg ?? null, e.corpAddress !== undefined, corp ?? null,
          e.contactName, e.contactDesignation, e.contactEmail, e.contactPhone, e.website, e.jvThresholdInr ?? null, e.cutoverDate,
          e.independentRollout ?? null]);
-      if (e.corpAddress === null && cur.corp_address_id) await c.query(`DELETE FROM address WHERE address_id = $1`, [cur.corp_address_id]);
+      if (e.corpAddress === null && cur.corp_address_id) await c.query(`DELETE FROM address WHERE address_id = $1 AND NOT EXISTS (SELECT 1 FROM legal_entity WHERE corp_address_id = $1)`, [cur.corp_address_id]);
       return { code, saved: true };
     });
   }

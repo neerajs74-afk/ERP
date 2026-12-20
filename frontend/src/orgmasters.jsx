@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
-import { api } from './api'
+import { setChangeReason, takeApproval, api } from './api'
 import { ErrorBox } from './journals'
 import { applyList, ListBar, SortTh, Empty } from './listtools'
 import { SevIcon, SevText, Code, codeDefs } from './sev'
@@ -143,14 +143,27 @@ function ValidityFields({ F, setF }) {
 const validityText = (x) => (x.valid_to ? `${x.valid_from > '2000-04-01' ? `${x.valid_from} – ` : 'until '}${x.valid_to}${x.renew !== 'none' ? ` · ${RENEW[x.renew].toLowerCase()}` : ''}`
   : x.valid_from > '2000-04-01' ? `from ${x.valid_from}` : 'open-ended')
 
-function Panel({ title, onCancel, onSave, children, busy, saveLabel = 'Save' }) {
+function Panel({ title, onCancel, onSave, children, busy, saveLabel = 'Save', reason, setReason, pendingReq }) {
   return (
     <form className="card edit-panel" onSubmit={(e) => { e.preventDefault(); onSave() }}>
       <div className="row-between"><h3>{title}</h3><button type="button" className="link" onClick={onCancel}>Close</button></div>
+      {pendingReq && <p className="small"><SevText sev="warning" tip={`Raised by ${pendingReq.requested_by}: ${pendingReq.reason}`}>Request {pendingReq.no} is waiting for approval: {pendingReq.fields}.</SevText>
+        {pendingReq.mine ? ' Changing those fields again amends your request.' : ' Those fields cannot be changed until it is decided.'}</p>}
       {children}
+      {setReason && (
+        <label className="field wide reason-field"><span>Reason for the change <span className="muted small">(needed where a sensitive field changes and a second person approves)</span></span>
+          <input type="text" aria-label="Reason for the change" value={reason || ''} onChange={(e) => setReason(e.target.value)} /></label>)}
       <div className="actions"><button className="btn primary" disabled={busy}>{saveLabel}</button><button type="button" className="btn" onClick={onCancel}>Cancel</button></div>
     </form>
   )
+}
+
+const approvalNote = (ap, ok) => {
+  const edits = ap.filter((a) => a.action === 'edit'), status = ap.filter((a) => a.action !== 'edit')
+  return [
+    edits.length ? `${ok ? `${ok.replace(/\.$/, '')}, except: ` : ''}changes to ${edits.map((a) => a.fields).join('; ')} are waiting for approval by the ERP Controller (request ${edits.map((a) => a.no).join(', ')}); the current values stay until then.` : '',
+    ...status.map((a) => `${a.action === 'deactivate' ? 'Deactivation' : 'Activation'} needs approval: request ${a.no} is waiting for the ERP Controller.`),
+  ].filter(Boolean).join(' ')
 }
 
 /* ---------------------------------------------------------------- the screen */
@@ -171,30 +184,41 @@ export function OrgMasters({ ctx }) {
   const L = (t) => ({ st: lists[t] || {}, set: (patch) => setLists((x) => ({ ...x, [t]: { ...(x[t] || {}), ...patch } })) })
   const canEdit = ctx.can('master.manage')
 
-  const load = () => Promise.all([api('/org/details'), api('/org/cc-catalogue'), api('/org/gaps'), api('/mdm/requests'), api('/mdm/policies'), api('/mdm/retention'), api('/mdm/policy-changes')])
-    .then(([x, c, g, rq, pol, ret, chg]) => { setD(x); setCat(c); setGaps(g); setGov({ requests: rq, policies: pol, retention: ret, changes: chg }) }).catch(setError)
+  const load = () => Promise.all([api('/org/details'), api('/org/cc-catalogue'), api('/org/gaps'), api('/mdm/requests'), api('/mdm/policies'), api('/mdm/retention'), api('/mdm/policy-changes'), api('/mdm/fields'), api('/mdm/serial-gaps')])
+    .then(([x, c, g, rq, pol, ret, chg, fl, sg]) => { setD(x); setCat(c); setGaps(g); setGov({ requests: rq, policies: pol, retention: ret, changes: chg, fields: fl, serialGaps: sg }) }).catch(setError)
   useEffect(() => { load(); api('/org/states').then(setStates).catch(setError) }, [])
   let pending = null
   const setPendingNote = (t) => { pending = t }
   const run = async (fn, ok) => {
     setBusy(true); setError(null); setNote(null)
-    try { await fn(); await load(); setNote(ok || pending); setEdit(null) } catch (e) { setError(e) } finally { setBusy(false) }
+    takeApproval()
+    try {
+      await fn()
+      const ap = takeApproval()
+      await load()
+      setNote(ap ? approvalNote(ap, ok || pending) : (ok || pending)); setEdit(null)
+    } catch (e) { setError(e) } finally { setBusy(false); setChangeReason('') }
   }
   /* Standing rule: nothing is deleted or switched off while child entries depend on it. Every delete, and every
      deactivation that takes children with it, first shows what it touches. */
   const [confirm, setConfirm] = useState(null)      // { action, label, code, rows, go }
+  const EDIT_TYPE = { le: 'legal_entity', bp: 'business_place', plant: 'plant', seg: 'segment', pg: 'product_group', pc: 'profit_centre', ccv: 'cost_centre', dept: 'department', tpl: 'catalogue_entry' }
   const IMPACT_OBJ = { 'legal-entities': 'legal_entity', 'business-places': 'business_place', plants: 'plant', 'profit-centres': 'profit_centre',
     'cost-centres': 'cost_centre', 'segments-unit': 'segment', 'segments-product': 'product_group', departments: 'department' }
   const objOfPath = (path) => { const p = path.split('/'); return p[2] === 'segments' ? `segments-${p[3]}` : p[2] }
   const toggle = async (object, code, active) => {
     const flip = (withChildren) => run(() => api(`/org/${object}/${encodeURIComponent(code)}/active`, { method: 'POST', body: { active: !active, withChildren } }),
       `${code} ${active ? 'deactivated' : 'activated'}.`)
-    if (!active || !IMPACT_OBJ[object]) return flip()
+    const act = active ? 'deactivate' : 'activate'
+    const p = gov.policies.policies.find((x) => x.record_type === IMPACT_OBJ[object] && x.action === act)
+    const second = p && p.allowed && p.authority === 'second_person'          // needs a reason and goes for approval
+    const go = (reason, withChildren) => { setChangeReason(second ? reason : ''); setConfirm(null); flip(withChildren) }
+    if ((!active || !IMPACT_OBJ[object]) && !second) return flip()
     setError(null); setNote(null)
     try {
-      const rows = await api(`/org/impact/${IMPACT_OBJ[object]}/${encodeURIComponent(code)}?action=deactivate`)
-      if (!rows.length) return flip()
-      setEdit(null); setConfirm({ action: 'deactivate', code, rows, go: () => { setConfirm(null); flip(true) } })
+      const rows = active && IMPACT_OBJ[object] ? await api(`/org/impact/${IMPACT_OBJ[object]}/${encodeURIComponent(code)}?action=deactivate`) : []
+      if (!rows.length && !second) return flip()
+      setEdit(null); setConfirm({ action: act, code, rows, second, reason: '', go: (reason) => go(reason, rows.length > 0) })
     } catch (e) { setError(e) }
   }
   const remove = (path, code) => removeType(IMPACT_OBJ[objOfPath(path)], code)
@@ -226,6 +250,7 @@ export function OrgMasters({ ctx }) {
   /* ------------------------------------------------ save handlers per object */
   const save = () => {
     const { kind, mode, key } = edit
+    setChangeReason(mode === 'edit' || kind === 'ccv' ? F.__reason : '')
     if (kind === 'group') return run(() => api('/org/group', { method: 'PUT', body: { name: F.name, description: blankToNull(F.description), website: blankToNull(F.website), contactName: blankToNull(F.contactName), contactEmail: blankToNull(F.contactEmail), contactPhone: blankToNull(F.contactPhone), address: addrBody(F.address) } }), 'Group details saved.')
     if (kind === 'le') {
       const body = { shortCode: F.shortCode, name: F.name, pan: F.pan, entityType: F.entityType, registrationNo: blankToNull(F.registrationNo), tan: blankToNull(F.tan),
@@ -312,6 +337,8 @@ export function OrgMasters({ ctx }) {
     const shortOf = (le) => d.legalEntities.find((e) => e.code === le)?.short_code || ''
     return (
       <Panel title={titles[edit.kind]} onCancel={() => setEdit(null)} onSave={save} busy={busy || ((edit.kind === 'sug' || edit.kind === 'cc') && !F.pick?.length)}
+             reason={F.__reason} setReason={(edit.mode === 'edit' && !['sug', 'cc', 'group'].includes(edit.kind)) || edit.kind === 'ccv' ? (v) => setF({ __reason: v }) : null}
+             pendingReq={edit.key ? gov.requests.find((r) => r.status === 'pending' && r.action === 'edit' && r.record_code === edit.key && r.record_type === EDIT_TYPE[edit.kind]) : null}
              saveLabel={edit.kind === 'sug' ? `Create selected (${F.pick?.length || 0})` : edit.kind === 'cc' ? `Allocate selected (${F.pick?.length || 0})` : 'Save'}>
         {edit.kind === 'group' && (<>
           <div className="form-grid">
@@ -828,7 +855,7 @@ export function OrgMasters({ ctx }) {
       {note && <div className="alert ok">{note}</div>}
       {confirm && (() => {
         const blocks = confirm.rows.filter((r) => r.effect === 'blocks'); const withIt = confirm.rows.filter((r) => r.effect === 'with')
-        const verb = confirm.action === 'delete' ? 'Delete' : 'Deactivate'
+        const verb = confirm.action === 'delete' ? 'Delete' : confirm.action === 'activate' ? 'Activate' : 'Deactivate'
         return (
           <div className="card edit-panel" role="dialog" aria-label={`${verb} ${confirm.code}`}>
             <div className="row-between"><h3>{verb} <span className="mono">{confirm.code}</span>?</h3><button type="button" className="link" onClick={() => setConfirm(null)}>Close</button></div>
@@ -849,8 +876,13 @@ export function OrgMasters({ ctx }) {
                 <label className="field wide"><span>Reason for deleting (required)</span>
                   <textarea rows={2} value={confirm.reason || ''} onChange={(e) => setConfirm({ ...confirm, reason: e.target.value })} /></label>
               </>)}
+              {confirm.second && (<>
+                <p className="small"><SevText sev="info" tip="Set in the Governance tab: this action needs a second person">{verb === 'Activate' ? 'Activating' : 'Deactivating'} needs approval:</SevText> a request goes to the ERP Controller; nothing changes until it is approved.</p>
+                <label className="field wide"><span>Reason (required)</span>
+                  <textarea rows={2} value={confirm.reason || ''} onChange={(e) => setConfirm({ ...confirm, reason: e.target.value })} /></label>
+              </>)}
               <div className="actions">
-                <button type="button" className="btn primary danger" disabled={busy || (confirm.action === 'delete' && (confirm.reason || '').trim().length < 5)}
+                <button type="button" className="btn primary danger" disabled={busy || ((confirm.action === 'delete' || confirm.second) && (confirm.reason || '').trim().length < 5)}
                   onClick={() => confirm.go(confirm.reason)}>{confirm.action === 'delete' ? 'Request deletion' : verb}{withIt.length ? ` with ${withIt.reduce((a, r) => a + r.n, 0)} ${confirm.action === 'delete' ? 'parts' : 'below'}` : ''}</button>
                 <button type="button" className="btn" onClick={() => setConfirm(null)}>Cancel</button></div>
             </>)}

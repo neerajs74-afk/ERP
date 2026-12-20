@@ -29,7 +29,7 @@ export class MdmController {
   requests(@Ctx() ctx: RequestContext, @Query('status') status?: string) {
     return this.db.withContext(ctx, async (c) => (await c.query(
       `SELECT r.request_id AS id, r.request_no::int AS no, r.record_type, t.name AS record_type_name, r.record_code, r.action, r.reason,
-              r.impact, r.status, r.requested_at, ru.display_name AS requested_by, r.requested_by = current_app_user() AS mine,
+              r.impact, r.payload, md_payload_labels(r.record_type, r.payload) AS fields, r.resubmitted_at, r.status, r.requested_at, ru.display_name AS requested_by, r.requested_by = current_app_user() AS mine,
               r.decided_at, du.display_name AS decided_by, r.decision_note, r.error
          FROM md_change_request r JOIN md_record_type t ON t.code = r.record_type
          LEFT JOIN app_user ru ON ru.user_id = r.requested_by LEFT JOIN app_user du ON du.user_id = r.decided_by
@@ -130,6 +130,22 @@ export class MdmController {
     const { note } = NoteIn.parse(body ?? {});
     return this.db.withContext(ctx, async (c) =>
       (await c.query(`SELECT change_no::int AS no, status FROM withdraw_policy_change($1, $2)`, [id, note ?? null])).rows[0]);
+  }
+
+  /** Which fields of each record type are sensitive (a change needs a second person where the edit authority says so). */
+  @Get('fields')
+  fields(@Ctx() ctx: RequestContext) {
+    return this.db.withContext(ctx, async (c) => (await c.query(
+      `SELECT f.record_type, f.field, f.label, f.sensitive FROM md_field_class f JOIN md_record_type t ON t.code = f.record_type
+        ORDER BY t.sort_order, f.sort_order`)).rows);
+  }
+
+  /** Serial numbers that no longer exist, each with its deletion from the history. */
+  @Get('serial-gaps')
+  serialGaps(@Ctx() ctx: RequestContext) {
+    return this.db.withContext(ctx, async (c) => (await c.query(
+      `SELECT g.record_type, g.record_type_name, g.serial::int AS serial, g.code, g.deleted_at, g.deleted_by, g.reason, g.request_no::int AS request_no
+         FROM v_md_serial_gaps g JOIN md_record_type t ON t.code = g.record_type ORDER BY t.sort_order, g.serial`)).rows);
   }
 
   /** Change history of one master record. */

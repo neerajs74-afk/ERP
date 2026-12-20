@@ -29,10 +29,18 @@ export function Governance({ gov, run, setPendingNote, L }) {
   }, (r) => [r.no, r.record_type_name, r.record_code, r.reason, r.requested_by, r.decided_by, r.status, r.decision_note].join(' '))
   const decide = (r, approve) => run(async () => {
     const res = await api(`/mdm/requests/${r.id}/${approve ? 'approve' : 'reject'}`, { method: 'POST', body: { note: notes[r.id] || null } })
-    setPendingNote(res.status === 'approved' ? `Request ${r.no} approved: ${r.record_code} deleted.`
+    const done = r.action === 'delete' ? 'deleted' : r.action === 'edit' ? `changed (${r.fields})` : `${r.action}d`
+    setPendingNote(res.status === 'approved' ? `Request ${r.no} approved: ${r.record_code} ${done}.`
       : res.status === 'failed' ? `Request ${r.no} could not be done: ${res.error}` : `Request ${r.no} rejected.`)
   }, null)
   const cancel = (r) => run(() => api(`/mdm/requests/${r.id}/cancel`, { method: 'POST' }), `Request ${r.no} cancelled.`)
+  const fieldLabel = (type, k) => {
+    const f = gov.fields.find((x) => x.record_type === type && x.field === k.replace(/^address:/, ''))
+    return f ? f.label : k
+  }
+  const showVal = (v) => (v === null || v === undefined ? '—' : typeof v === 'object'
+    ? [v.line1, v.line2, v.city, v.state_code, v.pin].filter(Boolean).join(', ') : String(v))
+  const byType = gov.fields.reduce((m, f) => ({ ...m, [f.record_type]: [...(m[f.record_type] || []), f] }), {})
   const pol = (type, action) => gov.policies.policies.find((p) => p.record_type === type && p.action === action)
   const provisional = (type, action) => gov.policies.provisional.find((p) => p.record_type === type && p.action === action)
   const submitChange = () => run(async () => {
@@ -48,20 +56,26 @@ export function Governance({ gov, run, setPendingNote, L }) {
 
   return (<>
     <section className="report-section">
-      <h3>Deletion requests</h3>
-      <p className="muted small">The ERP MDM Manager raises a deletion with a reason from the record's Delete button; the ERP Controller approves or rejects it here.
-        The requester cannot decide their own request. Child entries must be rolled back before a request can be raised, and are checked again on approval.</p>
+      <h3>Change and deletion requests</h3>
+      <p className="muted small">The ERP MDM Manager raises a deletion with a reason from the record's Delete button. Where a record type's changes need a second person,
+        saving a change to a sensitive field raises a request instead: the current values stay until it is approved, and the other fields are saved at once.
+        The ERP Controller only approves or rejects; the requester cannot decide their own request and may amend it while it waits. Child entries must be rolled back
+        before a deletion can be raised, and are checked again on approval.</p>
       <ListBar st={rq.st} set={rq.set} total={gov.requests.length} shown={rows.length} placeholder="Search request, record, reason, person" gaps="Waiting only" noStatus={false} />
       <table className="grid">
         <thead><tr><SortTh st={rq.st} set={rq.set} k="no" className="num">No.</SortTh><SortTh st={rq.st} set={rq.set} k="type">Record</SortTh><SortTh st={rq.st} set={rq.set} k="code">Code</SortTh>
-          <th>Reason</th><SortTh st={rq.st} set={rq.set} k="at">Requested</SortTh><SortTh st={rq.st} set={rq.set} k="status">Status</SortTh><th>Decision</th><th></th></tr></thead>
-        <tbody>{!rows.length && <Empty cols={8} filtered={gov.requests.length > 0} />}{rows.map((r) => {
+          <th>Request</th><th>Reason</th><SortTh st={rq.st} set={rq.set} k="at">Requested</SortTh><SortTh st={rq.st} set={rq.set} k="status">Status</SortTh><th>Decision</th><th></th></tr></thead>
+        <tbody>{!rows.length && <Empty cols={9} filtered={gov.requests.length > 0} />}{rows.map((r) => {
           const [sev, label] = STATUS[r.status]
           const goesWith = (r.impact || []).filter((x) => x.effect === 'with')
           return (
             <tr key={r.id} className={r.status === 'pending' ? 'gap-row' : ''}>
               <td className="num mono">{r.no}</td><td>{r.record_type_name}</td>
               <td><Code c={r.record_code} tip={goesWith.length ? `Goes with it: ${goesWith.map((x) => `${x.n} ${x.kind}`).join(', ')}` : 'Nothing goes with it'} /></td>
+              <td className="small">{r.action === 'delete' ? 'Delete' : r.action === 'edit' ? (<>Change
+                <ul className="change-list">{Object.entries(r.payload || {}).map(([k, v]) => (
+                  <li key={k}><b>{fieldLabel(r.record_type, k)}</b>: {showVal(v.old)} → {showVal(v.new)}</li>))}</ul></>)
+                : r.action === 'deactivate' ? 'Deactivate' : 'Activate'}{r.resubmitted_at && <div className="muted">amended {fmt(r.resubmitted_at)}</div>}</td>
               <td className="small">{r.reason}</td>
               <td className="small">{r.requested_by}<div className="muted">{fmt(r.requested_at)}</div></td>
               <td><SevText sev={sev} tip={r.error || label}>{label}</SevText></td>
@@ -83,7 +97,7 @@ export function Governance({ gov, run, setPendingNote, L }) {
       <h3>Record types and authorities</h3>
       <p className="muted small">Each master-data record type with its actions and who may do them. <b>Single operator</b>: one person with the master-data right does it.
         <b> Second person</b>: the ERP MDM Manager requests and the ERP Controller approves. Creation is by a single operator; deletion needs a second person;
-        changes stay single for now and will be reviewed as modules are built. Record types are added as they are built. {canDecide ? 'As ERP Controller you can propose changes; each change opens follow-up actions.' : 'Only the ERP Controller can change these.'}</p>
+        changes and status changes are single unless set otherwise here (a change of setting opens follow-up actions). Record types are added as they are built. {canDecide ? 'As ERP Controller you can propose changes; each change opens follow-up actions.' : 'Only the ERP Controller can change these.'}</p>
       {propose && (
         <div className="card edit-panel" role="dialog" aria-label="Propose an authority change">
           <div className="row-between"><h3>Change {propose.typeName} · {propose.action}: {AUTH[propose.from]} → {AUTH[propose.to]}</h3>
@@ -156,6 +170,33 @@ export function Governance({ gov, run, setPendingNote, L }) {
                 <button className="btn small" onClick={() => run(async () => {}, 'Re-checked.')}>Re-check</button></div>)}
           </div>)
       })}
+    </section>
+
+    <section className="report-section">
+      <h3>Sensitive fields</h3>
+      <p className="muted small">Every field of a record type is classed. Where the record type's changes need a second person, a change to a <b>sensitive</b> field goes for approval;
+        other fields are changed by one operator, with the change history kept. The list grows as development proceeds.</p>
+      <table className="grid">
+        <thead><tr><th>Record type</th><th>Sensitive (second person where set)</th><th>Not sensitive (one operator)</th></tr></thead>
+        <tbody>{gov.policies.recordTypes.filter((t) => byType[t.code]).map((t) => (
+          <tr key={t.code}><td><b>{t.name}</b></td>
+            <td className="small">{byType[t.code].filter((f) => f.sensitive).map((f) => <span key={f.field} className="chip label warn-chip">{f.label}</span>)}</td>
+            <td className="small">{byType[t.code].filter((f) => !f.sensitive).map((f) => <span key={f.field} className="chip label">{f.label}</span>)}</td></tr>))}</tbody>
+      </table>
+    </section>
+
+    <section className="report-section">
+      <h3>Serial-number gaps</h3>
+      <p className="muted small">Every record gets a serial number within its record type that is never used again. A deleted record leaves a gap, explained here from the history.
+        A code can be used again later (for example, a profit centre set up anew); the serial number tells the records apart.</p>
+      {!gov.serialGaps.length ? <p className="muted">No gaps: nothing has been deleted.</p> : (
+        <table className="grid">
+          <thead><tr><th>Record type</th><th className="num">Serial</th><th>Code</th><th>Deleted</th><th>Request</th><th>Reason</th></tr></thead>
+          <tbody>{gov.serialGaps.map((g) => (
+            <tr key={`${g.record_type}-${g.serial}`}><td>{g.record_type_name}</td><td className="num mono">{g.serial}</td><td className="mono">{g.code || '—'}</td>
+              <td className="small">{g.deleted_by || '—'}<div className="muted">{fmt(g.deleted_at)}</div></td>
+              <td className="num mono">{g.request_no || '—'}</td><td className="small">{(g.reason || '').replace(/^Request \d+: /, '')}</td></tr>))}</tbody>
+        </table>)}
     </section>
 
     <section className="report-section">
