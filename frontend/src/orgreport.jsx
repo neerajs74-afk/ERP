@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { applyList, ListBar, SortTh, Empty } from './listtools'
 import { SevIcon, SevText, Code, codeDefs } from './sev'
+import { Grid } from './grid'
 
 /* Organisation status report (OX18, last tab): what is missing in the organisation masters, by legal entity,
    profit centre and department. Red = gap to fix, amber = warning, green = information or fine. */
@@ -164,7 +165,7 @@ export function StatusReport({ d, cat, gaps, canEdit, openSuggestions, L, onRefr
 
     <section className="report-section">
       <h3>By legal entity</h3>
-      <table className="grid">
+      <Grid>
         <thead><tr><th>Legal entity</th><th className="num">Plants</th><th className="num">Profit centres</th><th className="num">Active cost centres</th>
           <th className="num">Departments available</th><th className="num">Gaps</th><th className="num">Warnings</th><th className="num">Information</th><th>Status</th></tr></thead>
         <tbody>{d.legalEntities.map((e) => {
@@ -182,27 +183,27 @@ export function StatusReport({ d, cat, gaps, canEdit, openSuggestions, L, onRefr
                 : <SevText sev="ok" tip={`No gaps or warnings at ${e.code}`}>Complete</SevText>}</td>
             </tr>)
         })}</tbody>
-      </table>
+      </Grid>
     </section>
 
     <section className="report-section">
       <h3>Departments by profit centre</h3>
       <p className="muted small">One row per profit centre, one column per department used. Green with a count: covered here. Red (on the plant's primary profit centre): ticked on the plant and no profit centre of the plant has an active cost centre for it.
         Amber: cost centres exist but the department is not ticked on the plant. Green without a count: the department is inactive. A dot: not ticked.</p>
-      <table className="grid matrix">
+      <Grid className="matrix">
         <thead><tr><th>Profit centre</th><th>Plant</th>{matrixLetters.map((l) => <th key={l} className="c"><Code c={l} tip={def.dept(l)} /></th>)}</tr></thead>
         <tbody>{gaps.coverage.map((c) => (
           <tr key={c.profit_centre} className={!c.active ? 'tint' : ''}>
             <td><span className="mono"><b>{c.profit_centre}</b></span> <span className="muted small">{c.name}</span></td><td><Code c={c.plant} tip={def.plant(c.plant)} /></td>
             {matrixLetters.map((l) => <td key={l} className="c">{cell(c, l)}</td>)}
           </tr>))}</tbody>
-      </table>
+      </Grid>
     </section>
 
     <section className="report-section">
       <h3>Cost centre coverage by profit centre</h3>
       <ListBar st={cov.st} set={cov.set} total={gaps.coverage.length} shown={covRows.length} placeholder="Search profit centre, plant, status" gaps="Gaps only" noStatus={false} />
-      <table className="grid">
+      <Grid>
         <thead><tr><SortTh st={cov.st} set={cov.set} k="pc">Profit centre</SortTh><SortTh st={cov.st} set={cov.set} k="plant">Plant</SortTh><SortTh st={cov.st} set={cov.set} k="le">LE</SortTh>
           <SortTh st={cov.st} set={cov.set} k="cc" className="num">Active cost centres</SortTh><th className="num">Inactive</th><th>Departments covered</th><th>Departments without one</th>
           <SortTh st={cov.st} set={cov.set} k="status">Status</SortTh><th></th></tr></thead>
@@ -222,14 +223,14 @@ export function StatusReport({ d, cat, gaps, canEdit, openSuggestions, L, onRefr
               <td>{canEdit && c.active && (sev === 'error' || c.departments_open.length > 0) && <button className="link small" onClick={() => openSuggestions(c.plant, c.profit_centre)}>Suggest cost centres</button>}</td>
             </tr>)
         })}</tbody>
-      </table>
+      </Grid>
     </section>
 
     <section className="report-section">
       <h3>Department usage</h3>
       <p className="muted small">Which legal entities the group gave each department, how many plants tick it and how many active cost centres it has.</p>
       <ListBar st={use.st} set={use.set} total={gaps.usage.length} shown={useRows.length} placeholder="Search letter, name, entity" />
-      <table className="grid">
+      <Grid>
         <thead><tr><SortTh st={use.st} set={use.set} k="letter">Letter</SortTh><SortTh st={use.st} set={use.set} k="name">Department</SortTh><th>Given to</th>
           <SortTh st={use.st} set={use.set} k="plants" className="num">Plants</SortTh><SortTh st={use.st} set={use.set} k="ccs" className="num">Active cost centres</SortTh><th>Not used by</th><SortTh st={use.st} set={use.set} k="active">Status</SortTh></tr></thead>
         <tbody>{!useRows.length && <Empty cols={7} filtered />}{useRows.map((u) => (
@@ -239,7 +240,7 @@ export function StatusReport({ d, cat, gaps, canEdit, openSuggestions, L, onRefr
             <td>{u.active && u.unused_by.length ? <SevText sev="info" tip={`Given to ${u.unused_by.join(', ')} but no plant there ticks it`}>{u.unused_by.join(', ')}</SevText> : <span className="muted small">-</span>}</td>
             <td>{u.active ? <span className="status on">Active</span> : <span className="status off">Inactive</span>}</td>
           </tr>))}</tbody>
-      </table>
+      </Grid>
     </section>
 
     <section className="report-section">
@@ -253,7 +254,7 @@ export function StatusReport({ d, cat, gaps, canEdit, openSuggestions, L, onRefr
       </div>
       <ListBar st={issuesL.st} set={issuesL.set} total={issues.length} shown={issueRows.length} placeholder="Search object, code, entity, text" noStatus />
       {!issues.length ? <div className="alert ok">Nothing to report: no gaps, warnings or information.</div> : (
-        <table className="grid">
+        <Grid>
           <thead><tr><SortTh st={issuesL.st} set={issuesL.set} k="sev">Severity</SortTh><SortTh st={issuesL.st} set={issuesL.set} k="level">Level</SortTh><SortTh st={issuesL.st} set={issuesL.set} k="object">Object</SortTh><SortTh st={issuesL.st} set={issuesL.set} k="code">Code</SortTh>
             <SortTh st={issuesL.st} set={issuesL.set} k="le">LE</SortTh><SortTh st={issuesL.st} set={issuesL.set} k="issue">What is missing</SortTh><th>How to fix</th><th></th></tr></thead>
           <tbody>{!issueRows.length && <Empty cols={8} filtered />}{issueRows.map((g, i) => {
@@ -266,7 +267,7 @@ export function StatusReport({ d, cat, gaps, canEdit, openSuggestions, L, onRefr
                   : g.object === 'plant' && /^Department/.test(g.issue) ? <button className="link small" onClick={() => openSuggestions(g.code)}>Suggest cost centres</button> : null)}</td>
               </tr>)
           })}</tbody>
-        </table>)}
+        </Grid>)}
     </section>
   </>)
 }

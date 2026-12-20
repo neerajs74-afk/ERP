@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, apiDownload, fmtInr } from './api'
 import { ErrorBox } from './journals'
+import { Grid } from './grid'
 
 /* ================================================================== migration cockpit (LTMC) */
 const UPLOADS = [
@@ -41,10 +42,10 @@ function Upload({ le, kind, title, help, disabled, onDone }) {
         <div className="alert error small">
           <code>{error.code}</code> {error.message}
           {error.rows?.length > 0 && (
-            <table className="grid compact errors">
+            <Grid className="compact errors">
               <thead><tr><th>Row</th><th>Problem</th></tr></thead>
               <tbody>{error.rows.map((r, i) => <tr key={i}><td className="num">{r.row || '—'}</td><td>{r.message}</td></tr>)}</tbody>
-            </table>
+            </Grid>
           )}
         </div>
       )}
@@ -122,7 +123,7 @@ export function Migration({ ctx }) {
         <div className="card">
           <h3 className="h3">Staged documents</h3>
           {!st.docs.length ? <p className="muted">None yet.</p> : (
-            <table className="grid compact">
+            <Grid className="compact">
               <thead><tr><th>Document</th><th>Source</th><th className="num">Lines</th><th className="num">Total (INR)</th></tr></thead>
               <tbody>
                 {st.docs.map((d) => (
@@ -134,7 +135,7 @@ export function Migration({ ctx }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Grid>
           )}
         </div>
       </div>
@@ -142,7 +143,7 @@ export function Migration({ ctx }) {
       {st.compare.length > 0 && (
         <>
           <h3 className="h3 spaced">Comparison with the legacy trial balance {differences.length > 0 && <span className="badge s-warn">{differences.length} differ</span>}</h3>
-          <table className="grid">
+          <Grid>
             <thead><tr><th>Account</th><th className="num">Legacy (INR)</th><th className="num">Loaded (INR)</th><th className="num">Difference</th></tr></thead>
             <tbody>
               {st.compare.map((r) => {
@@ -157,7 +158,7 @@ export function Migration({ ctx }) {
                 )
               })}
             </tbody>
-          </table>
+          </Grid>
         </>
       )}
 
@@ -288,7 +289,7 @@ export function GstSeries({ ctx }) {
         </div>
       )}
       {!data.series.length ? <p className="empty">No GST series yet.</p> : (
-        <table className="grid">
+        <Grid>
           <thead><tr><th>GSTIN</th><th>FY</th><th>Document</th><th>Format</th><th>Next number</th><th className="num">Left</th><th>Status</th><th></th></tr></thead>
           <tbody>
             {data.series.map((s) => (
@@ -304,7 +305,7 @@ export function GstSeries({ ctx }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Grid>
       )}
     </section>
   )
@@ -354,7 +355,7 @@ export function OrgStructure({ ctx }) {
       {note && <div className="alert ok">{note}</div>}
 
       <h2>Legal entities and business places</h2>
-      <table className="grid">
+      <Grid>
         <thead><tr><th>LE</th><th>Short</th><th>Business place</th><th>GSTIN</th><th>State</th><th>SAP code</th><th>TDS section</th></tr></thead>
         <tbody>
           {data.businessPlaces.map((b) => {
@@ -370,10 +371,10 @@ export function OrgStructure({ ctx }) {
               </tr>)
           })}
         </tbody>
-      </table>
+      </Grid>
 
       <h2>Plants</h2>
-      <table className="grid">
+      <Grid>
         <thead><tr><th>Plant</th><th>Name</th><th>LE</th><th>Business place</th><th>Function</th></tr></thead>
         <tbody>
           {data.plants.map((p) => (
@@ -381,7 +382,7 @@ export function OrgStructure({ ctx }) {
               <td>{p.function ? <>{p.function} <span className="muted small">{data.plantFunctions[p.function]}</span></> : <span className="muted">-</span>}</td></tr>
           ))}
         </tbody>
-      </table>
+      </Grid>
 
       <h2>Segments</h2>
       <p className="muted small">
@@ -390,7 +391,7 @@ export function OrgStructure({ ctx }) {
       </p>
 
       <h2>Profit centres</h2>
-      <table className="grid">
+      <Grid>
         <thead><tr><th>Profit centre</th><th>Unit</th><th>Product</th><th>Plant</th><th>Legal entities</th><th className="num">Cost centres</th><th></th></tr></thead>
         <tbody>
           {data.profitCentres.map((p) => (
@@ -405,21 +406,21 @@ export function OrgStructure({ ctx }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Grid>
       {pc && (
         <div className="card">
           <h3>Cost centres of {pc}</h3>
           {!ccs ? <p className="muted">Loading…</p> : !ccs.length ? <p className="empty">None yet.</p> : (
-            <table className="grid">
+            <Grid>
               <thead><tr><th>Cost centre</th><th>Name</th><th>Department</th><th>LE</th></tr></thead>
               <tbody>{ccs.map((c) => <tr key={c.code}><td className="mono">{c.code}</td><td>{c.name}</td><td>{c.dept_letter ? `${c.dept_letter} ${c.department}` : <span className="muted">-</span>}</td><td>{c.le}</td></tr>)}</tbody>
-            </table>)}
+            </Grid>)}
         </div>
       )}
 
       <h2>Cost centre catalogue</h2>
       <p className="muted small">Templates are copied to a profit centre with “Create from catalogue”. Leave unit segments empty for a template that applies to every profit centre.</p>
-      <table className="grid">
+      <Grid>
         <thead><tr><th>Code</th><th>Department</th><th>Name</th><th>Unit segments</th><th>Status</th></tr></thead>
         <tbody>
           {!cat.templates.length && <tr><td colSpan={5} className="empty">No templates yet.</td></tr>}
@@ -428,7 +429,7 @@ export function OrgStructure({ ctx }) {
               <td>{t.unit_segments?.join(', ') || <span className="muted">all</span>}</td><td>{t.active ? 'Active' : 'Inactive'}</td></tr>
           ))}
         </tbody>
-      </table>
+      </Grid>
       {canEdit && (
         <form className="card head-form" onSubmit={saveTpl}>
           <label className="field"><span>Department</span>
@@ -525,7 +526,7 @@ export function MaterialGroups({ ctx }) {
       )}
 
       <h2>Material groups</h2>
-      <table className="grid">
+      <Grid>
         <thead><tr><th>Code</th><th>Name</th>{scheme.dimensions.map((d) => <th key={d.position}>{d.name}</th>)}</tr></thead>
         <tbody>
           {groups.map((g) => (
@@ -537,14 +538,14 @@ export function MaterialGroups({ ctx }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Grid>
 
       <h2>Pair tables</h2>
       <div className="pair-tables">
         {scheme.dimensions.map((d) => (
           <div key={d.position} className="card">
             <h3>{d.position}. {d.name} <span className="muted small">{d.char_class}</span></h3>
-            <table className="grid">
+            <Grid>
               <tbody>
                 {!d.values.length && <tr><td className="empty">No codes yet.</td></tr>}
                 {d.values.map((v) => (
@@ -555,7 +556,7 @@ export function MaterialGroups({ ctx }) {
                       : !v.active && <span className="muted small">inactive</span>}</td>
                   </tr>))}
               </tbody>
-            </table>
+            </Grid>
           </div>
         ))}
       </div>

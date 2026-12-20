@@ -11,6 +11,9 @@
     "build:prod": "vite build --mode prod"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "qrcode": "^1.5.4",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"

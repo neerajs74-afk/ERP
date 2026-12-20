@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, apiDownload, fileToBase64, fmtAmt, fmtInr, sum2, today } from './api'
+import { Grid } from './grid'
 
 export function StatusBadge({ status, reversed }) {
   return (
@@ -47,7 +48,7 @@ export function JournalList({ ctx, status }) {
       </div>
       <ErrorBox error={error} />
       {!rows ? <p className="muted">Loading…</p> : !rows.length ? <p className="empty">No journals yet.</p> : (
-        <table className="grid">
+        <Grid>
           <thead><tr>
             <th>Number</th><th>Type</th><th>Status</th><th>Posting date</th><th>Reference</th>
             <th>Text</th><th>Entered by</th><th className="num">Total (INR)</th>
@@ -66,7 +67,7 @@ export function JournalList({ ctx, status }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Grid>
       )}
     </section>
   )
@@ -192,7 +193,7 @@ export function JournalEntry({ ctx, query, editId }) {
       </div>
 
       <div className="scroll-x">
-      <table className="grid entry">
+      <Grid className="entry" exportable={false}>
         <thead><tr>
           <th>#</th><th>Account</th><th>D/C</th><th className="num">Amount ({head.currency})</th><th>Business place</th>
           <th>Profit centre</th><th>Cost centre</th><th>Partner</th><th>Due date</th><th>Line text</th><th></th>
@@ -262,7 +263,7 @@ export function JournalEntry({ ctx, query, editId }) {
             </td>
           </tr>
         </tfoot>
-      </table>
+      </Grid>
       </div>
 
       <ErrorBox error={error} />
@@ -348,7 +349,7 @@ export function JournalView({ ctx, id }) {
         {doc.doc_number && <div><span>Prefix · serial</span><span className="mono">{doc.doc_prefix} · {doc.doc_seq}</span></div>}
       </div>
 
-      <table className="grid">
+      <Grid>
         <thead><tr>
           <th>#</th><th>Account</th><th>Business place</th><th>Profit centre</th><th>Segment</th><th>Cost centre</th>
           <th>Partner</th><th>Due</th><th className="num">Debit ({doc.doc_currency})</th><th className="num">Credit ({doc.doc_currency})</th>
@@ -374,7 +375,7 @@ export function JournalView({ ctx, id }) {
           <td className="num"><b>{fmtAmt(credit, doc.doc_currency)}</b></td>
           {(doc.doc_currency !== 'INR' || ctx.showGroup) && <td colSpan={(doc.doc_currency !== 'INR' ? 1 : 0) + (ctx.showGroup ? 1 : 0)} />}
         </tr></tfoot>
-      </table>
+      </Grid>
 
       <ErrorBox error={error} />
 
@@ -440,7 +441,7 @@ export function Inbox({ ctx }) {
       {!approver && <div className="alert">You do not hold journal.approve in {ctx.le}, so you can view but not approve.</div>}
       <ErrorBox error={error} />
       {!rows ? <p className="muted">Loading…</p> : !rows.length ? <p className="empty">Nothing waiting for approval.</p> : (
-        <table className="grid">
+        <Grid>
           <thead><tr><th>Draft</th><th>Type</th><th>Posting date</th><th>Reference</th><th>Text</th><th>Maker</th><th className="num">Total (INR)</th><th>Needs</th></tr></thead>
           <tbody>
             {rows.map((r) => (
@@ -451,7 +452,7 @@ export function Inbox({ ctx }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Grid>
       )}
     </section>
   )
@@ -490,7 +491,7 @@ export function Evidence({ ctx, doc, onChange }) {
         <span className="muted small">Files cannot be changed or removed once attached. Each keeps a SHA-256 fingerprint.</span>
       </div>
       {rows.length > 0 && (
-        <table className="grid compact">
+        <Grid className="compact">
           <thead><tr><th>File</th><th>Note</th><th className="num">Size</th><th>Added by</th><th>When</th><th>SHA-256</th></tr></thead>
           <tbody>
             {rows.map((r) => (
@@ -504,7 +505,7 @@ export function Evidence({ ctx, doc, onChange }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Grid>
       )}
       {canAdd && (
         <form className="actions ev-add" onSubmit={upload}>

@@ -5,6 +5,7 @@ import { applyList, ListBar, SortTh, Empty } from './listtools'
 import { SevIcon, SevText, Code, codeDefs } from './sev'
 import { StatusReport } from './orgreport'
 import { Governance } from './govern'
+import { Grid } from './grid'
 
 /* Organisation masters (OX18): group, legal entities, GSTINs, plants, segments, product groups,
    profit centres, cost centres and the cost centre catalogue. Add, edit, activate / deactivate, delete. */
@@ -482,7 +483,7 @@ export function OrgMasters({ ctx }) {
               <fieldset className="pick-list">
                 <legend>Catalogue entries for {F.department} · {d.departments.find((x) => x.letter === F.department)?.name}</legend>
                 {!entries.length ? <p className="empty">No entries for this department yet. Add them in the cost centre catalogue.</p> : (
-                  <table className="grid">
+                  <Grid>
                     <thead><tr><th></th><th>Entry</th><th>Name and definition</th><th>Cost centre code</th><th></th></tr></thead>
                     <tbody>{entries.map((t) => {
                       const e = t.letter + t.num; const isTaken = taken.has(e)
@@ -499,7 +500,7 @@ export function OrgMasters({ ctx }) {
                             : t.plants?.length ? <span className="chip plant-chip" title="Plant-specific entry">{t.plants.join(', ')} only</span> : ''}</td>
                         </tr>)
                     })}</tbody>
-                  </table>)}
+                  </Grid>)}
               </fieldset>)}
           </>)
         })()}
@@ -518,7 +519,7 @@ export function OrgMasters({ ctx }) {
             <p className="muted small">Plant {r.plant} ({r.function} · {PLANT_FUNCTIONS[r.function]}), profit centre <span className="mono">{r.profitCentre}</span>, departments {r.departments.join(', ') || 'none'}.
               These catalogue templates suit its function and departments. Tick the ones to create.</p>
             {!r.suggestions.length ? <p className="empty">No suggestions: give the plant its departments, or add catalogue templates for {r.function}.</p> : (
-              <table className="grid">
+              <Grid>
                 <thead><tr><th></th><th>Cost centre</th><th>Name and definition</th><th>Department</th></tr></thead>
                 <tbody>{r.suggestions.map((x) => (
                   <tr key={x.code} className={x.already ? 'tint' : ''}>
@@ -527,7 +528,7 @@ export function OrgMasters({ ctx }) {
                     <td><CcCode code={x.code} d={d} cat={cat} />{x.already && <div className="muted small">exists</div>}</td>
                     <td>{x.name}<div className="muted small">{x.description}</div></td><td>{x.department}</td>
                   </tr>))}</tbody>
-              </table>)}
+              </Grid>)}
           </>)
         })()}
         {edit.kind === 'tpl' && (
@@ -598,7 +599,7 @@ export function OrgMasters({ ctx }) {
       <div className="tab-actions">{addBtn('le', { code: '', shortCode: '', name: '', pan: '', entityType: 'company', registrationNo: '', tan: '', incorporationDate: '', regAddress: { ...EMPTY_ADDR }, corpSame: true, corpAddress: { ...EMPTY_ADDR }, jvThresholdInr: '', cutoverDate: '' }, 'Add legal entity')}</div>
       {(() => { const { st, set } = L('le'); const rows = applyList(d.legalEntities, st, LE_COLS, LE_TEXT); return (<>
       <ListBar st={st} set={set} total={d.legalEntities.length} shown={rows.length} placeholder="Search code, name, PAN, CIN, TAN" />
-      <table className="grid">
+      <Grid>
         <thead><tr><SortTh st={st} set={set} k="code">LE</SortTh><SortTh st={st} set={set} k="short">Short</SortTh><SortTh st={st} set={set} k="type">Constitution</SortTh><SortTh st={st} set={set} k="reg">CIN / registration</SortTh><SortTh st={st} set={set} k="pan">PAN</SortTh><th>TAN</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
         <tbody>
           {!rows.length && <Empty cols={8} filtered />}
@@ -627,13 +628,13 @@ export function OrgMasters({ ctx }) {
               </td></tr>)}
           </Fragment>))}
         </tbody>
-      </table></>) })()}
+      </Grid></>) })()}
     </>),
     bp: (<>
       <div className="tab-actions">{addBtn('bp', { le: '', code: '', gstin: '', name: '', sapCode: '', tdsSection: '', address: { ...EMPTY_ADDR } }, 'Add GSTIN')}</div>
       {(() => { const { st, set } = L('bp'); const rows = applyList(d.businessPlaces, st, BP_COLS, (b) => [b.code, b.name, b.le, b.gstin, b.state_code, states.find((x) => x.code === b.state_code)?.name, b.sap_code, b.tds_section, fmtAddr(b.address)].join(' ')); return (<>
       <ListBar st={st} set={set} total={d.businessPlaces.length} shown={rows.length} placeholder="Search code, GSTIN, state, address" />
-      <table className="grid">
+      <Grid>
         <thead><tr><SortTh st={st} set={set} k="code">Business place</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="gstin">GSTIN</SortTh><SortTh st={st} set={set} k="state">State</SortTh><th>SAP code</th><th>TDS section</th><th>Address</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
         <tbody>{!rows.length && <Empty cols={9} filtered />}{rows.map((b) => (
           <tr key={b.code} className={!b.active ? 'tint' : ''}>
@@ -644,14 +645,14 @@ export function OrgMasters({ ctx }) {
               onEdit={() => setEdit({ kind: 'bp', mode: 'edit', key: b.code, form: { le: b.le, code: b.code, gstin: b.gstin, name: b.name, sapCode: b.sap_code || '', tdsSection: b.tds_section || '', address: b.address || { ...EMPTY_ADDR, stateCode: b.state_code } } })}
               onToggle={() => toggle('business-places', b.code, b.active)} onDelete={() => remove(`/org/business-places/${b.code}`, b.code)} /></td>
           </tr>))}</tbody>
-      </table></>) })()}
+      </Grid></>) })()}
     </>),
     plant: (<>
       <div className="tab-actions">{addBtn('plant', { le: '', businessPlace: '', number: '', name: '', nameTouched: false, function: '', contactName: '', contactPhone: '', segment: '', productGroup: '', departments: [], deptTouched: false, address: { ...EMPTY_ADDR } }, 'Add plant')}</div>
       <GapBanner objects={['plant']} />
       {(() => { const { st, set } = L('plant'); const rows = applyList(d.plants, st, PLANT_COLS, (p) => [p.code, p.name, p.le, p.business_place, p.function, PLANT_FUNCTIONS[p.function], p.profit_centre, (p.departments || []).join(' '), fmtAddr(p.address)].join(' ')); return (<>
       <ListBar st={st} set={set} total={d.plants.length} shown={rows.length} placeholder="Search code, name, function, city" gaps="Without profit centre or departments" />
-      <table className="grid">
+      <Grid>
         <thead><tr><SortTh st={st} set={set} k="code">Plant</SortTh><SortTh st={st} set={set} k="name">Name</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="bp">GSTIN</SortTh><SortTh st={st} set={set} k="fn">Function</SortTh><SortTh st={st} set={set} k="pc">Profit centre</SortTh><th>Departments</th><SortTh st={st} set={set} k="city">Address</SortTh><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
         <tbody>{!rows.length && <Empty cols={10} filtered />}{rows.map((p) => (
           <tr key={p.code} className={!p.active ? 'tint' : ''}>
@@ -666,13 +667,13 @@ export function OrgMasters({ ctx }) {
               onToggle={() => toggle('plants', p.code, p.active)} onDelete={() => remove(`/org/plants/${p.code}`, p.code)}
               extra={p.profit_centre ? <button className="link small" onClick={() => openSuggestions(p.code)}>Cost centres</button> : null} /></td>
           </tr>))}</tbody>
-      </table></>) })()}
+      </Grid></>) })()}
     </>),
     ...Object.fromEntries([['seg', units, 'unit', 'Add segment'], ['pg', products, 'product', 'Add product group']].map(([k, list, kind, label]) => [k, (<>
       <div className="tab-actions">{addBtn(k, { code: '', name: '', description: '' }, label)}</div>
       {(() => { const { st, set } = L(k); const rows = applyList(list, st, SEG_COLS, (x) => [x.code, x.name, x.description].join(' ')); return (<>
       <ListBar st={st} set={set} total={list.length} shown={rows.length} placeholder="Search letter, name, definition" />
-      <table className="grid">
+      <Grid>
         <thead><tr><SortTh st={st} set={set} k="code">Letter</SortTh><SortTh st={st} set={set} k="name">Name</SortTh><th>Definition</th><SortTh st={st} set={set} k="pcs" className="num">Profit centres</SortTh><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
         <tbody>{!rows.length && <Empty cols={6} filtered />}{rows.map((s) => (
           <tr key={s.code} className={!s.active ? 'tint' : ''}>
@@ -682,14 +683,14 @@ export function OrgMasters({ ctx }) {
               onEdit={() => setEdit({ kind: k, mode: 'edit', key: s.code, form: { code: s.code, name: s.name, description: s.description || '' } })}
               onToggle={() => toggle(`segments-${kind}`, s.code, s.active)} onDelete={() => remove(`/org/segments/${kind}/${s.code}`, s.code)} /></td>
           </tr>))}</tbody>
-      </table></>) })()}
+      </Grid></>) })()}
     </>)])),
     pc: (<>
       <div className="tab-actions">{addBtn('pc', { plant: '', segment: '', productGroup: '', name: '', description: '' }, 'Add profit centre')}</div>
       <GapBanner objects={['profit_centre', 'plant']} />
       {(() => { const { st, set } = L('pc'); const rows = applyList(d.profitCentres, st, { ...PC_COLS, __gap: (p) => gaps.coverage.some((c) => c.profit_centre === p.code && (c.status === 'none' || c.status === 'only_inactive' || c.departments_gap.length > 0)) }, (p) => [p.code, p.name, p.plant, p.segment, p.product_group, p.le, units.find((x) => x.code === p.segment)?.name, products.find((x) => x.code === p.product_group)?.name].join(' ')); return (<>
       <ListBar st={st} set={set} total={d.profitCentres.length} shown={rows.length} placeholder="Search code, plant, segment, product group" gaps="With gaps" />
-      <table className="grid">
+      <Grid>
         <thead><tr><SortTh st={st} set={set} k="code">Profit centre</SortTh><SortTh st={st} set={set} k="plant">Plant</SortTh><th title="One per plant: carries plant-wide items">Primary</th><SortTh st={st} set={set} k="seg">Segment</SortTh><SortTh st={st} set={set} k="pg">Product group</SortTh><SortTh st={st} set={set} k="le">LE</SortTh><SortTh st={st} set={set} k="ccs" className="num">Cost centres</SortTh><th>Validity</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
         <tbody>{!rows.length && <Empty cols={10} filtered />}{rows.map((p) => (
           <tr key={p.code} className={!p.active ? 'tint' : ''}>
@@ -707,7 +708,7 @@ export function OrgMasters({ ctx }) {
               onEdit={() => setEdit({ kind: 'pc', mode: 'edit', key: p.code, form: { plant: p.plant, segment: p.segment, productGroup: p.product_group, name: p.name, description: p.description || '', validFrom: p.valid_from, validTo: p.valid_to || '', renew: p.renew } })}
               onToggle={() => toggle('profit-centres', p.code, p.active)} onDelete={() => remove(`/org/profit-centres/${p.code}`, p.code)} /></td>
           </tr>))}</tbody>
-      </table></>) })()}
+      </Grid></>) })()}
     </>),
     dept: (() => {
       const all = d.departments
@@ -728,7 +729,7 @@ export function OrgMasters({ ctx }) {
         <div className="tab-actions">{addBtn('dept', { letter: '', name: '', description: '' }, 'Add department')}</div>
         <ListBar st={st} set={set} total={all.length} shown={list.length} placeholder="Search letter, name, definition" />
         {filtered && <p className="muted small">Clear the search to change the order.</p>}
-        <table className="grid">
+        <Grid>
           <thead><tr><th>Order</th><th>Letter</th><th>Name and definition</th>
             {d.legalEntities.map((e) => <th key={e.code} className="c"><Code c={e.code} tip={def.le(e.code)} /></th>)}
             <th className="num">Templates</th><th className="num">Plants</th><th className="num">Cost centres</th><th>Status</th><th></th></tr></thead>
@@ -749,7 +750,7 @@ export function OrgMasters({ ctx }) {
                 onToggle={() => toggle('departments', x.letter, x.active)} onDelete={() => remove(`/org/departments/${x.letter}`, x.letter)}
                 deleteNote="Only a department with no templates, plants or cost centres" /></td>
             </tr>))}</tbody>
-        </table>
+        </Grid>
       </>)
     })(),
     cc: (<>
@@ -762,7 +763,7 @@ export function OrgMasters({ ctx }) {
         {addBtn('cc', { profitCentre: '', department: '', pick: [] }, 'Allocate cost centres')}</div>
       {(() => { const { st, set } = L('cc'); const rows = applyList(d.costCentres, st, { ...CC_COLS, __gap: (c) => !c.description }, (c) => [c.code, c.name, c.description, c.dept_letter, c.department, c.profit_centre, d.profitCentres.find((p) => p.code === c.profit_centre)?.plant].join(' ')); return (<>
       <ListBar st={st} set={set} total={d.costCentres.length} shown={rows.length} placeholder="Search code, name, definition, department, profit centre" gaps="Definition missing" />
-      <table className="grid">
+      <Grid>
         <thead><tr><SortTh st={st} set={set} k="code">Cost centre</SortTh><SortTh st={st} set={set} k="name">Name and definition</SortTh><SortTh st={st} set={set} k="dept">Department</SortTh><SortTh st={st} set={set} k="pc">Profit centre</SortTh><th>Validity</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
         <tbody>{!rows.length && <Empty cols={7} filtered={d.costCentres.length > 0} />}{rows.map((c) => (
           <tr key={c.code} className={!c.active ? 'tint' : ''}>
@@ -775,7 +776,7 @@ export function OrgMasters({ ctx }) {
               onToggle={() => toggle('cost-centres', c.code, c.active)} onDelete={() => remove(`/org/cost-centres/${c.code}`, c.code)}
               deleteNote="Not the last active cost centre of an active profit centre" /></td>
           </tr>))}</tbody>
-      </table></>) })()}
+      </Grid></>) })()}
     </>),
     gov: <Governance gov={gov} run={run} setPendingNote={setPendingNote} L={L} />,
     gaps: <StatusReport d={d} cat={cat} gaps={gaps} canEdit={canEdit} openSuggestions={openSuggestions} L={L} onRefresh={() => run(async () => {}, 'Report refreshed.')} />,
@@ -803,7 +804,7 @@ export function OrgMasters({ ctx }) {
         <div className="tab-actions">{addBtn('tpl', { letter: 'A', num: '', name: '', description: '', unitSegments: '', plantFunctions: [], plants: [] }, 'Add catalogue entry')}</div>
         {(() => { const { st, set } = L('cat'); const rows = applyList(cat.templates, st, TPL_COLS, (t) => [t.letter + t.num, t.name, t.description, cat.departments.find((x) => x.letter === t.letter)?.name, (t.plant_functions || []).join(' '), (t.unit_segments || []).join(' ')].join(' ')); return (<>
         <ListBar st={st} set={set} total={cat.templates.length} shown={rows.length} placeholder="Search code, name, definition, function" />
-        <table className="grid">
+        <Grid>
           <thead><tr><SortTh st={st} set={set} k="code">Code</SortTh><SortTh st={st} set={set} k="dept">Department</SortTh><SortTh st={st} set={set} k="name">Name and definition</SortTh><th>Plant functions</th><th>Segments</th><th title="Plants it may be allocated at">Plants</th><th title="Plants whose function and departments suit this entry">Suggested for</th><th>Allocated to</th><SortTh st={st} set={set} k="active">Status</SortTh><th></th></tr></thead>
           <tbody>
             {!rows.length && <Empty cols={10} filtered={cat.templates.length > 0} />}
@@ -823,12 +824,12 @@ export function OrgMasters({ ctx }) {
                   onToggle={() => run(() => api('/org/cc-catalogue/templates', { method: 'POST', body: { letter: t.letter, num: t.num, name: t.name, description: t.description, unitSegments: t.unit_segments, plantFunctions: t.plant_functions, active: !t.active } }), `Catalogue entry ${t.letter}${t.num} ${t.active ? 'deactivated' : 'activated'}.`)} /></td>
               </tr>))}
           </tbody>
-        </table></>) })()}
+        </Grid></>) })()}
         {cat.templates.length > 0 && (
           <div className="card">
             <h3>Create from catalogue</h3>
             <p className="muted small">What each profit centre would get now from its plant's function and departments (cost centres it already has are not repeated). To pick only some, use “Cost centres” on the plant.</p>
-            <table className="grid">
+            <Grid>
               <thead><tr><th>Profit centre</th><th>Segment</th><th>Would create</th><th></th></tr></thead>
               <tbody>{plan.map(({ pc, codes }) => (
                 <tr key={pc.code}>
@@ -837,7 +838,7 @@ export function OrgMasters({ ctx }) {
                   <td className="small">{codes.length ? codes.map((x) => <Code key={x.code} chip c={x.code.slice(-3)} tip={`${x.code}: ${x.name}`} />) : <span className="muted">nothing new</span>}</td>
                   <td>{canEdit && codes.length > 0 && <button className="btn small" onClick={() => generate(pc.code)}>Create {codes.length}</button>}</td>
                 </tr>))}</tbody>
-            </table>
+            </Grid>
           </div>)}
       </>)
     })(),
@@ -893,7 +894,7 @@ export function OrgMasters({ ctx }) {
           <div className="row-between"><h3>History of <span className="mono">{hist.code}</span></h3><button type="button" className="link" onClick={() => setHist(null)}>Close</button></div>
           <p className="muted small">Every change from the audit trail: who, when, which field, from what to what, and why (with the approval request where there was one).</p>
           {!hist.rows.length ? <p className="muted">No changes recorded.</p> : (
-            <table className="grid">
+            <Grid>
               <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Field</th><th>From</th><th>To</th><th>Reason / request</th></tr></thead>
               <tbody>{hist.rows.map((h, i) => (
                 <tr key={i} className={i > 0 && hist.rows[i - 1].seq === h.seq ? 'same-event' : ''}>
@@ -904,7 +905,7 @@ export function OrgMasters({ ctx }) {
                   <td className="mono small hist-val">{h.old_value ?? '–'}</td><td className="mono small hist-val">{h.new_value ?? '–'}</td>
                   <td className="small">{h.request_no ? <span className="chip">Request {h.request_no}</span> : null} {h.reason?.replace(/^Request \d+: /, '') || ''}</td>
                 </tr>))}</tbody>
-            </table>)}
+            </Grid>)}
         </div>)}
       {panel}
       {body[tab]}

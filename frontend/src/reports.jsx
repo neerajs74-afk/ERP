@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, fmtAmt, fmtInr } from './api'
 import { ErrorBox } from './journals'
+import { Grid } from './grid'
 
 const fyNow = () => { const d = new Date(); return d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1 }
 const fyLabel = (fy) => `${fy}-${String((fy + 1) % 100).padStart(2, '0')}`
@@ -29,7 +30,7 @@ export function TrialBalance({ ctx }) {
           <div className={`alert ${balanced ? 'ok' : 'error'}`}>
             {balanced ? (ctx.showGroup ? `Balanced in INR and ${ctx.groupCurrency}.` : 'Balanced.') : 'Out of balance. Check the audit trail and report this.'}
           </div>
-          <table className="grid">
+          <Grid>
             <thead><tr>
               <th>Account</th><th>Name</th><th>Type</th>
               <th className="num">Debit (INR)</th><th className="num">Credit (INR)</th>
@@ -52,7 +53,7 @@ export function TrialBalance({ ctx }) {
               <td className="num"><b>{fmtInr(tb.totals.balance_inr)}</b></td>
               {ctx.showGroup && <td className="num"><b>{fmtAmt(tb.totals.balance_group, ctx.groupCurrency)}</b></td>}
             </tr></tfoot>
-          </table>
+          </Grid>
           <p className="muted small">Debit balances positive, credit balances negative.</p>
         </>
       )}
@@ -89,7 +90,7 @@ export function BpLedger({ ctx, role }) {
       </div>
       <ErrorBox error={error} />
       {!shown ? <p className="muted">{partners.length ? 'Loading…' : 'No partners in this LE.'}</p> : !shown.length ? <p className="empty">No postings for this partner.</p> : (
-        <table className="grid">
+        <Grid>
           <thead><tr><th>Document</th><th>Role</th><th>Posting date</th><th>Due date</th><th className="num">Debit (INR)</th><th className="num">Credit (INR)</th><th className="num">Running balance</th></tr></thead>
           <tbody>
             {shown.map((r, i) => (
@@ -101,7 +102,7 @@ export function BpLedger({ ctx, role }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Grid>
       )}
     </section>
   )
@@ -158,7 +159,7 @@ export function Periods({ ctx }) {
       </div>
       <ErrorBox error={error} />
       {!rows ? <p className="muted">Loading…</p> : !rows.length ? <p className="empty">FY {fyLabel(fy)} is not set up for {ctx.le}.</p> : (
-        <table className="grid periods">
+        <Grid className="periods">
           <thead><tr><th>Period</th><th>Kind</th><th>From</th><th>To</th>{GROUPS.map((g) => <th key={g} className="c">{g}</th>)}</tr></thead>
           <tbody>
             {rows.map((r) => (
@@ -186,7 +187,7 @@ export function Periods({ ctx }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Grid>
       )}
       <p className="muted small">M = migration period for opening balances. Periods 13 to 16 take year-end adjustments dated 31 March.</p>
     </section>

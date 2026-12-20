@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import QRCode from 'qrcode'
 import { api } from './api'
 import { ErrorBox } from './journals'
+import { Grid } from './grid'
 
 function Card({ title, children }) {
   return (
@@ -223,7 +224,7 @@ export function Users({ ctx }) {
         </div>
       )}
       {!rows ? <p className="muted">Loading…</p> : (
-        <table className="grid">
+        <Grid>
           <thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>Second factor</th><th>Last sign-in</th><th></th></tr></thead>
           <tbody>
             {rows.map((u) => (
@@ -240,7 +241,7 @@ export function Users({ ctx }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Grid>
       )}
     </section>
   )

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api } from './api'
 import { applyList, ListBar, SortTh, Empty } from './listtools'
 import { SevIcon, SevText, Code } from './sev'
+import { Grid } from './grid'
 
 /* Master-data governance (OX18, Governance tab), decisions of 20 Dec 2026:
    - deletion requests: the ERP MDM Manager raises them with a reason, the ERP Controller approves or rejects
@@ -62,7 +63,7 @@ export function Governance({ gov, run, setPendingNote, L }) {
         The ERP Controller only approves or rejects; the requester cannot decide their own request and may amend it while it waits. Child entries must be rolled back
         before a deletion can be raised, and are checked again on approval.</p>
       <ListBar st={rq.st} set={rq.set} total={gov.requests.length} shown={rows.length} placeholder="Search request, record, reason, person" gaps="Waiting only" noStatus={false} />
-      <table className="grid">
+      <Grid>
         <thead><tr><SortTh st={rq.st} set={rq.set} k="no" className="num">No.</SortTh><SortTh st={rq.st} set={rq.set} k="type">Record</SortTh><SortTh st={rq.st} set={rq.set} k="code">Code</SortTh>
           <th>Request</th><th>Reason</th><SortTh st={rq.st} set={rq.set} k="at">Requested</SortTh><SortTh st={rq.st} set={rq.set} k="status">Status</SortTh><th>Decision</th><th></th></tr></thead>
         <tbody>{!rows.length && <Empty cols={9} filtered={gov.requests.length > 0} />}{rows.map((r) => {
@@ -90,7 +91,7 @@ export function Governance({ gov, run, setPendingNote, L }) {
               </>)}</td>
             </tr>)
         })}</tbody>
-      </table>
+      </Grid>
     </section>
 
     <section className="report-section">
@@ -111,7 +112,7 @@ export function Governance({ gov, run, setPendingNote, L }) {
           <div className="actions"><button className="btn primary" disabled={propose.reason.trim().length < 5} onClick={submitChange}>Propose change</button>
             <button className="btn" onClick={() => setPropose(null)}>Cancel</button></div>
         </div>)}
-      <table className="grid matrix">
+      <Grid className="matrix">
         <thead><tr><th>Record type</th>{ACTIONS.map((a) => <th key={a} className="c">{a[0].toUpperCase() + a.slice(1)}</th>)}</tr></thead>
         <tbody>{gov.policies.recordTypes.map((t) => (
           <tr key={t.code}>
@@ -133,7 +134,7 @@ export function Governance({ gov, run, setPendingNote, L }) {
                 </td>)
             })}
           </tr>))}</tbody>
-      </table>
+      </Grid>
     </section>
 
     <section className="report-section">
@@ -176,13 +177,13 @@ export function Governance({ gov, run, setPendingNote, L }) {
       <h3>Sensitive fields</h3>
       <p className="muted small">Every field of a record type is classed. Where the record type's changes need a second person, a change to a <b>sensitive</b> field goes for approval;
         other fields are changed by one operator, with the change history kept. The list grows as development proceeds.</p>
-      <table className="grid">
+      <Grid>
         <thead><tr><th>Record type</th><th>Sensitive (second person where set)</th><th>Not sensitive (one operator)</th></tr></thead>
         <tbody>{gov.policies.recordTypes.filter((t) => byType[t.code]).map((t) => (
           <tr key={t.code}><td><b>{t.name}</b></td>
             <td className="small">{byType[t.code].filter((f) => f.sensitive).map((f) => <span key={f.field} className="chip label warn-chip">{f.label}</span>)}</td>
             <td className="small">{byType[t.code].filter((f) => !f.sensitive).map((f) => <span key={f.field} className="chip label">{f.label}</span>)}</td></tr>))}</tbody>
-      </table>
+      </Grid>
     </section>
 
     <section className="report-section">
@@ -190,25 +191,25 @@ export function Governance({ gov, run, setPendingNote, L }) {
       <p className="muted small">Every record gets a serial number within its record type that is never used again. A deleted record leaves a gap, explained here from the history.
         A code can be used again later (for example, a profit centre set up anew); the serial number tells the records apart.</p>
       {!gov.serialGaps.length ? <p className="muted">No gaps: nothing has been deleted.</p> : (
-        <table className="grid">
+        <Grid>
           <thead><tr><th>Record type</th><th className="num">Serial</th><th>Code</th><th>Deleted</th><th>Request</th><th>Reason</th></tr></thead>
           <tbody>{gov.serialGaps.map((g) => (
             <tr key={`${g.record_type}-${g.serial}`}><td>{g.record_type_name}</td><td className="num mono">{g.serial}</td><td className="mono">{g.code || '—'}</td>
               <td className="small">{g.deleted_by || '—'}<div className="muted">{fmt(g.deleted_at)}</div></td>
               <td className="num mono">{g.request_no || '—'}</td><td className="small">{(g.reason || '').replace(/^Request \d+: /, '')}</td></tr>))}</tbody>
-        </table>)}
+        </Grid>)}
     </section>
 
     <section className="report-section">
       <h3>Retention</h3>
       <p className="muted small">Records with postings are never deleted. They are kept for the longest period any applicable law requires:
         <b> {gov.retention.governing.years_after_year_end} years after the end of the financial year</b> ({gov.retention.governing.governed_by}). Archiving is planned with hosting.</p>
-      <table className="grid">
+      <Grid>
         <thead><tr><th>Law</th><th>Records</th><th>Period</th><th className="num">Years</th><th>Note</th></tr></thead>
         <tbody>{gov.retention.rules.map((r) => (
           <tr key={r.code}><td>{r.statute}</td><td className="small">{r.records}</td><td className="small">{r.period}</td><td className="num">{r.years}</td>
             <td className="small">{r.note}</td></tr>))}</tbody>
-      </table>
+      </Grid>
     </section>
   </>)
 }

@@ -35,9 +35,8 @@ export function Code({ c, tip, chip, className = '' }) {
   const body = <span className="mono">{c}</span>
   if (!tip) return chip ? <span className={`chip ${className}`}>{body}</span> : body
   return (
-    <span className={`code-tip ${chip ? 'chip' : ''} ${className}`}>
+    <span className={`sev sev-code code-tip ${chip ? 'chip' : ''} ${className}`} tabIndex={0} aria-label={`${c}: ${tip}`} data-tip={`${c}: ${tip}`}>
       {body}
-      <span className="sev sev-code" tabIndex={0} role="img" aria-label={`${c}: ${tip}`} data-tip={`${c}: ${tip}`}>?</span>
     </span>
   )
 }

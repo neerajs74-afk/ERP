@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
 import { ErrorBox } from './journals'
+import { Grid } from './grid'
 
 const PROC = { F: 'Buy', E: 'Make', X: 'Buy or make' }
 const MRP = { ND: 'No planning', PD: 'MRP', VB: 'Reorder point' }
@@ -20,7 +21,7 @@ export function MaterialTypes({ ctx }) {
         non-valuated goods), S standard price (semi-finished, finished and co-products). It cannot be chosen per plant.
       </div>
       <ErrorBox error={error} />
-      <table className="grid">
+      <Grid>
         <thead><tr><th>Type</th><th>Name</th><th>Number range</th><th>Next number</th><th>Price control</th><th>Valuation class</th><th>Buy</th><th>Make</th><th>Sell</th><th className="num">Materials</th></tr></thead>
         <tbody>
           {types.map((t) => (
@@ -34,7 +35,7 @@ export function MaterialTypes({ ctx }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Grid>
     </section>
   )
 }
@@ -116,7 +117,7 @@ export function Materials({ ctx, code: initial }) {
             </select>
           </div>
           {!list ? <p className="muted">Loading…</p> : !list.length ? <p className="empty">No materials.</p> : (
-            <table className="grid">
+            <Grid>
               <thead><tr><th>Number</th><th>Description</th><th>Type</th><th>Plants</th></tr></thead>
               <tbody>
                 {list.map((m) => (
@@ -126,7 +127,7 @@ export function Materials({ ctx, code: initial }) {
                     <td className="mono">{m.material_type}</td><td className="mono small">{m.plants.join(' ')}</td>
                   </tr>))}
               </tbody>
-            </table>)}
+            </Grid>)}
         </div>
 
         <div className="pane-detail">
@@ -189,12 +190,12 @@ export function Materials({ ctx, code: initial }) {
 
               <div className="card">
                 <h3>Units</h3>
-                <table className="grid">
+                <Grid>
                   <tbody>
                     <tr><td className="mono">{mat.base_uom}</td><td className="muted">base unit</td></tr>
                     {mat.uoms.map((u) => <tr key={u.alt_uom}><td className="mono">{u.alt_uom}</td><td>1 {u.alt_uom} = {fmt(u.numerator / u.denominator)} {mat.base_uom}</td></tr>)}
                   </tbody>
-                </table>
+                </Grid>
                 {canEdit && (
                   <form className="head-form" onSubmit={addAlt}>
                     <label className="field"><span>Unit</span>
@@ -210,7 +211,7 @@ export function Materials({ ctx, code: initial }) {
               <div className="card">
                 <h3>Plants</h3>
                 {!mat.plants.length ? <p className="empty">Not extended to any plant yet.</p> : (
-                  <table className="grid">
+                  <Grid>
                     <thead><tr><th>Plant</th><th>Price</th><th>Procurement</th><th>Planning</th><th>Purch. group</th><th>Storage</th></tr></thead>
                     <tbody>
                       {mat.plants.map((p) => (
@@ -224,7 +225,7 @@ export function Materials({ ctx, code: initial }) {
                           <td className="mono">{p.purchasing_group || '-'}</td><td className="mono">{p.default_sloc || '-'}</td>
                         </tr>))}
                     </tbody>
-                  </table>)}
+                  </Grid>)}
                 {canEdit && !mat.blocked && (
                   <form className="head-form ext-form" onSubmit={extend}>
                     <label className="field"><span>Plant</span>
