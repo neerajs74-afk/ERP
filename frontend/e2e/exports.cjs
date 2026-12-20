@@ -56,6 +56,15 @@ const assert = (ok, msg) => { if (!ok) { console.error('ASSERT FAILED:', msg); p
   const g = `${OUT}/${dl.suggestedFilename()}`; await dl.saveAs(g); const glines = fs.readFileSync(g, 'utf8').trim().split(/\r\n/);
   log('authorities csv:', dl.suggestedFilename(), '|', glines[1]);
   assert(/Second person/.test(glines[1]) && /Single/.test(glines[1]), 'selected authorities exported as text');
+  const sbar = page.locator('.grid-wrap', { has: page.locator('th', { hasText: 'Sensitive (second person where set)' }) }).locator('.export-bar');
+  const [dl2] = await Promise.all([page.waitForEvent('download'), sbar.getByRole('button', { name: 'CSV' }).click()]);
+  const sf = `${OUT}/${dl2.suggestedFilename()}`; await dl2.saveAs(sf); const slines = fs.readFileSync(sf, 'utf8').trim().split(/\r\n/);
+  log('sensitive fields csv:', slines[1].slice(0, 140));
+  assert(/Code; Short code; Legal name; PAN/.test(slines[1]) && /Contact person; Contact designation/.test(slines[1]), 'tags in one cell are separated by "; "');
+  // status shown as a tinted box with the explanation on hover, no icon inside
+  const box = page.locator('.sev-box').first();
+  const b = await box.evaluate((el) => ({ text: el.textContent, svg: !!el.querySelector('svg'), cursor: getComputedStyle(el).cursor, bg: getComputedStyle(el).backgroundColor, tip: el.dataset.tip }));
+  log('status box:', JSON.stringify(b)); assert(!b.svg && b.cursor === 'help' && b.tip && !b.text.includes('?'), 'status box with tooltip, no "?" icon');
 
   // journals list too
   await page.goto(`${BASE}/#/periods`); await page.waitForSelector('table.grid');

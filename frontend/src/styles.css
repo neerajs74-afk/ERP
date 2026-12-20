@@ -293,6 +293,12 @@ tr.gap-row td { background: #fff8f6; }
 .sev.tip-right::after { left: auto; right: 0; transform: none; }
 .sev:hover::after, .sev:focus::after { opacity: 1; }
 .sev-text { display: inline-flex; align-items: center; gap: 6px; }
+/* text in a severity-tinted box (like a code with its definition: help cursor, explanation on hover) */
+.sev.sev-box { display: inline-block; line-height: 1.35; padding: 1px 7px; border: 1px solid; border-radius: 5px; cursor: help; }
+.sev.sev-box.sev-error { background: #fef3f2; border-color: #fda29b; color: #912018; }
+.sev.sev-box.sev-warning { background: #fffaeb; border-color: #fec84b; color: #7a4100; }
+.sev.sev-box.sev-info, .sev.sev-box.sev-ok { background: #ecfdf3; border-color: #a6e9c5; color: #05603a; }
+.sev.sev-box:hover, .sev.sev-box:focus { filter: brightness(.97); outline: none; box-shadow: 0 0 0 2px rgba(37,99,235,.25); }
 
 /* status report */
 .report-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 4px 0 10px; }

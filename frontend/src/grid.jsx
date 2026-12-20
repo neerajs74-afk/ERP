@@ -54,9 +54,14 @@ function cellText(cell, isHead = false) {
   })
   c.querySelectorAll(isHead ? 'svg, .no-export' : 'svg, button, .no-export, .export-bar').forEach((x) => x.remove())
   // keep separate lines apart: list items with "; ", a name and its description below with " — "
+  // several tags or codes in one cell (chips, severity boxes) are listed with "; "
+  c.querySelectorAll('.chip, .sev-box, .sev-code').forEach((x) => {
+    const prev = x.previousElementSibling
+    if (prev && prev.matches('.chip, .sev-box, .sev-code')) x.before(document.createTextNode('; '))
+  })
   c.querySelectorAll('li').forEach((x) => { if (x.previousElementSibling) x.before(document.createTextNode('; ')) })
   c.querySelectorAll('div, p, br').forEach((x) => { if (x.previousSibling && x.previousSibling.textContent.trim()) x.before(document.createTextNode(' — ')) })
-  return c.textContent.replace(ARROWS, '').replace(/\s+/g, ' ').replace(/^\s*(—|;)\s*/, '').replace(/\s*(—|;)\s*$/, '').trim()
+  return c.textContent.replace(ARROWS, '').replace(/\s+/g, ' ').replace(/\s+;/g, ';').replace(/^\s*(—|;)\s*/, '').replace(/\s*(—|;)\s*$/, '').trim()
 }
 function expand(row) {
   const out = []

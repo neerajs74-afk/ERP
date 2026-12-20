@@ -1,15 +1,18 @@
-/* Severity marks used across the screens: red and amber triangles, green circle, each with a "?" that shows
-   the explanation on hover or keyboard focus.
-     error   red triangle    a gap: something the system needs before it can work properly
-     warning amber triangle  should be fixed, but nothing is blocked
-     info    green circle    information only, nothing to do now
-     ok      green circle    checked and fine                                                        */
+/* Severity, shown in the colour of the status (decision 20 Dec 2026, following SAP Fiori's semantic colours):
+   - next to text: the text sits in a box tinted red, amber or green; hovering shows the help cursor and the explanation
+   - on its own: a red or amber triangle with "!", a green circle with "i" (information) or a tick (checked)
+     error   red      a gap: something the system needs before it can work properly
+     warning amber    should be fixed, but nothing is blocked
+     info    green    information only, nothing to do now
+     ok      green    checked and fine                                                                          */
 export const SEVERITY = {
   error: { label: 'Gap', shape: 'tri' },
   warning: { label: 'Warning', shape: 'tri' },
   info: { label: 'Information', shape: 'round' },
   ok: { label: 'OK', shape: 'round' },
 }
+
+const GLYPH = { error: '!', warning: '!', info: 'i', ok: '✓' }
 
 export function SevIcon({ sev = 'info', tip, label, size = 18, align }) {
   const s = SEVERITY[sev] || SEVERITY.info
@@ -20,14 +23,18 @@ export function SevIcon({ sev = 'info', tip, label, size = 18, align }) {
         {s.shape === 'tri'
           ? <path d="M10 1.6 19 17.8H1z" className="sev-shape" strokeLinejoin="round" />
           : <circle cx="10" cy="10" r="8.6" className="sev-shape" />}
-        <text x="10" y={s.shape === 'tri' ? 15.6 : 14.2} textAnchor="middle" className="sev-q">?</text>
+        <text x="10" y={s.shape === 'tri' ? 15.6 : 14.2} textAnchor="middle" className="sev-q">{GLYPH[sev] || 'i'}</text>
       </svg>
     </span>
   )
 }
 
-/* A severity mark followed by its text, for tables and banners. */
-export const SevText = ({ sev, tip, children }) => <span className="sev-text"><SevIcon sev={sev} tip={tip} />{children}</span>
+/* Text in a box tinted by its severity, with the explanation on hover or keyboard focus. */
+export function SevText({ sev = 'info', tip, label, children }) {
+  const s = SEVERITY[sev] || SEVERITY.info
+  const text = tip ? `${label || s.label}: ${tip}` : (label || s.label)
+  return <span className={`sev sev-${sev} sev-box`} tabIndex={0} aria-label={text} data-tip={text}>{children}</span>
+}
 
 /* Standing rule: a code shown on its own carries a "?" that gives its short definition on hover or focus. */
 export function Code({ c, tip, chip, className = '' }) {
