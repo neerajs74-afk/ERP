@@ -37,6 +37,23 @@ DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev   # or A
 cd frontend && npm install && npm run dev     # http://localhost:5173, pick a synthetic user to sign in
 ```
 
+## Run it on your own Windows computer
+
+Synthetic test data only, dev sign-in (pick a test user), nothing leaves the computer.
+
+1. First time: double-click `install-erp.cmd` (from the installer zip, or `scripts\windows\` in the repository).
+   It installs Git, Node.js 20+ and PostgreSQL 16 binaries if missing (via winget / EDB download), downloads the code to
+   `C:\dev\ERP` (branch `phase0-ledger-core`; GitHub asks you to sign in if the repository is private), creates a private
+   database in `%LOCALAPPDATA%\ERP-local` on port 5433 (localhost only, no password), loads all migrations and the
+   synthetic test company, and installs the packages.
+2. Every day: `C:\dev\ERP\scripts\windows\start-local.cmd` starts the database, the API (:3000) and the web app, and
+   opens http://localhost:5173. `stop-local.cmd` stops everything.
+3. After pulling new code with new migrations: `scripts\windows\setup-local.cmd -Reset` rebuilds the local database
+   from scratch (test data only).
+
+An installed PostgreSQL 16 or 17 is used if present (its own service is left alone; the ERP runs a separate local
+database on port 5433).
+
 ## Controls (decisions of 19 Dec 2026)
 
 - **Roles are sets of permissions** (`journal.view/create/edit/delete/approve/approve_above_limit/post_direct/reverse`,
