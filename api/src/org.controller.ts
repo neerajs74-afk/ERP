@@ -9,6 +9,8 @@ const TemplateIn = z.object({
   num: z.string().regex(/^[0-9]{2}$/, 'two digits'),
   name: z.string().min(2).max(80),
   unitSegments: z.array(z.string().min(1).max(8)).max(20).nullable().optional(),
+  plantFunctions: z.array(z.enum(['ROF', 'COF', 'PPL', 'PKG', 'CNF', 'TRD', 'ISD', 'HOF'])).max(8).nullable().optional(),
+  description: z.string().max(400).nullable().optional(),
   active: z.boolean().optional(),
 });
 
@@ -79,7 +81,7 @@ export class OrgController {
       return {
         departments: (await c.query(`SELECT letter, name FROM cc_department ORDER BY letter`)).rows,
         templates: (await c.query(
-          `SELECT letter, num, name, unit_segments, active FROM cc_template ORDER BY letter, num`)).rows,
+          `SELECT letter, num, name, description, unit_segments, plant_functions, active FROM cc_template ORDER BY letter, num`)).rows,
       };
     });
   }
@@ -90,23 +92,49 @@ export class OrgController {
     return this.db.withContext(ctx, async (c) => {
       await requireAny(c, 'master.manage');
       const r = await c.query(
-        `INSERT INTO cc_template (tenant_id, letter, num, name, unit_segments, active)
-         VALUES (current_tenant(), $1, $2, $3, $4, coalesce($5, true))
+        `INSERT INTO cc_template (tenant_id, letter, num, name, unit_segments, plant_functions, description, active)
+         VALUES (current_tenant(), $1, $2, $3, $4, $5, $6, coalesce($7, true))
          ON CONFLICT (tenant_id, letter, num) DO UPDATE
-           SET name = EXCLUDED.name, unit_segments = EXCLUDED.unit_segments, active = EXCLUDED.active
-         RETURNING letter, num, name, unit_segments, active`,
-        [t.letter, t.num, t.name, t.unitSegments ?? null, t.active ?? null]);
+           SET name = EXCLUDED.name, unit_segments = EXCLUDED.unit_segments, plant_functions = EXCLUDED.plant_functions,
+               description = EXCLUDED.description, active = EXCLUDED.active
+         RETURNING letter, num, name, description, unit_segments, plant_functions, active`,
+        [t.letter, t.num, t.name, t.unitSegments?.length ? t.unitSegments : null, t.plantFunctions?.length ? t.plantFunctions : null,
+         t.description?.trim() || null, t.active ?? null]);
       return r.rows[0];
     });
   }
 
   @Post('profit-centres/:code/cost-centres/generate')
-  generate(@Ctx() ctx: RequestContext, @Param('code') code: string) {
+  generate(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
+    const b = z.object({ templates: z.array(z.string().regex(/^[A-Z][0-9]{2}$/)).max(100).optional() }).parse(body ?? {});
     return this.db.withContext(ctx, async (c) => {
       const pc = (await c.query(`SELECT pc_id FROM profit_centre WHERE code = $1`, [code])).rows[0];
       if (!pc) throw new NotFoundException({ code: 'ERP-ORG-013', message: 'profit centre not found' });
-      const created = (await c.query(`SELECT generate_cost_centres($1) AS n`, [pc.pc_id])).rows[0].n;
+      const created = (await c.query(`SELECT generate_cost_centres($1, $2) AS n`, [pc.pc_id, b.templates ?? null])).rows[0].n;
       return { profitCentre: code, created };
     });
+  }
+
+  /** Suggested cost centres for a plant: catalogue templates for its function, segment and departments. */
+  @Get('plants/:code/cost-centre-suggestions')
+  suggestions(@Ctx() ctx: RequestContext, @Param('code') code: string) {
+    return this.db.withContext(ctx, async (c) => {
+      await requireAny(c, 'report.view', 'master.manage');
+      const p = (await c.query(
+        `SELECT pl.code, pl.function::text AS function, pc.pc_id, pc.code AS profit_centre,
+                coalesce((SELECT array_agg(letter ORDER BY letter) FROM plant_department d WHERE d.plant_id = pl.plant_id), '{}') AS departments
+           FROM plant pl LEFT JOIN profit_centre pc ON pc.plant_id = pl.plant_id WHERE pl.code = $1`, [code])).rows[0];
+      if (!p) throw new NotFoundException({ code: 'ERP-ORG-031', message: `plant ${code} not found` });
+      const rows = p.pc_id ? (await c.query(
+        `SELECT letter || num AS template, code, name, description, department, already FROM cc_suggestions($1)`, [p.pc_id])).rows : [];
+      return { plant: p.code, function: p.function, profitCentre: p.profit_centre, departments: p.departments, suggestions: rows };
+    });
+  }
+
+  /** The usual departments for a plant function (to pre-fill a new plant). */
+  @Get('default-departments/:fn')
+  defaultDepartments(@Ctx() ctx: RequestContext, @Param('fn') fn: string) {
+    return this.db.withContext(ctx, async (c) =>
+      (await c.query(`SELECT default_departments(current_tenant(), $1) AS d`, [fn])).rows[0].d);
   }
 }

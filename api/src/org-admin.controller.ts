@@ -60,6 +60,7 @@ const PlantIn = z.object({
   le: z.string(), businessPlace: z.string(),
   name: z.string().min(2).max(80), function: z.enum(['ROF', 'COF', 'PPL', 'PKG', 'CNF', 'TRD', 'ISD', 'HOF']).nullable().optional(),
   address: AddressIn.nullable().optional(), contactName: Contact.contactName, contactPhone: Contact.contactPhone,
+  departments: z.array(z.string().regex(/^[A-Z]$/)).max(26).optional(),  // departments the plant has
   segment: z.string().regex(/^[A-Z]$/).optional().nullable(),             // profit centre the plant adopts
   productGroup: z.string().regex(/^[A-Z]$/).optional().nullable(),
 });
@@ -72,6 +73,7 @@ const PcIn = z.object({
 });
 const CcIn = z.object({
   profitCentre: z.string(), department: z.string().regex(/^[A-Z]$/), num: z.string().regex(/^[0-9]{2}$/), name: z.string().min(2).max(80),
+  description: z.string().max(400).optional().nullable(),
 });
 const ActiveIn = z.object({ active: z.boolean() });
 
@@ -149,7 +151,8 @@ export class OrgAdminController {
                                    FROM business_place b JOIN legal_entity e ON e.le_id = b.le_id LEFT JOIN address a ON a.address_id = b.address_id
                                   ORDER BY e.code, b.code`),
         plants: await q(`SELECT p.code, p.name, e.code AS le, b.code AS business_place, p.function::text AS function, p.contact_name, p.contact_phone,
-                                p.active, ${addrSql('a')} AS address, pc.code AS profit_centre
+                                p.active, ${addrSql('a')} AS address, pc.code AS profit_centre,
+                                coalesce((SELECT array_agg(d.letter ORDER BY d.letter) FROM plant_department d WHERE d.plant_id = p.plant_id), '{}') AS departments
                            FROM plant p JOIN legal_entity e ON e.le_id = p.le_id JOIN business_place b ON b.bplace_id = p.bplace_id
                            LEFT JOIN address a ON a.address_id = p.address_id LEFT JOIN profit_centre pc ON pc.plant_id = p.plant_id
                           ORDER BY p.code`),
@@ -162,7 +165,7 @@ export class OrgAdminController {
                                        EXISTS (SELECT 1 FROM journal_line l WHERE l.pc_id = pc.pc_id) AS has_postings
                                   FROM profit_centre pc JOIN segment u ON u.segment_id = pc.segment_id JOIN segment g ON g.segment_id = pc.product_segment_id
                                   JOIN plant pl ON pl.plant_id = pc.plant_id JOIN legal_entity e ON e.le_id = pl.le_id ORDER BY pc.code`),
-        costCentres: await q(`SELECT cc.code, cc.name, NOT cc.blocked AS active, cc.dept_letter, d.name AS department, pc.code AS profit_centre,
+        costCentres: await q(`SELECT cc.code, cc.name, cc.description, NOT cc.blocked AS active, cc.dept_letter, d.name AS department, pc.code AS profit_centre,
                                      EXISTS (SELECT 1 FROM journal_line l WHERE l.cc_id = cc.cc_id) AS has_postings
                                 FROM cost_centre cc JOIN profit_centre pc ON pc.pc_id = cc.pc_id
                                 LEFT JOIN cc_department d ON d.tenant_id = cc.tenant_id AND d.letter = cc.dept_letter ORDER BY cc.code`),
@@ -311,6 +314,14 @@ export class OrgAdminController {
     return code;
   }
 
+  /** Replace the plant's department list (not sent = unchanged). */
+  private async saveDepartments(c: PoolClient, plantId: string, letters?: string[]) {
+    if (!letters) return;
+    await c.query(`DELETE FROM plant_department WHERE plant_id = $1 AND NOT (letter = ANY ($2::char(1)[]))`, [plantId, letters]);
+    await c.query(`INSERT INTO plant_department (tenant_id, plant_id, letter)
+                   SELECT current_tenant(), $1, x FROM unnest($2::char(1)[]) x ON CONFLICT DO NOTHING`, [plantId, letters]);
+  }
+
   @Post('plants')
   addPlant(@Ctx() ctx: RequestContext, @Body() body: unknown) {
     const p = PlantIn.parse(body);
@@ -323,6 +334,7 @@ export class OrgAdminController {
            FROM legal_entity e JOIN business_place b ON b.le_id = e.le_id WHERE e.code = $1 AND b.code = $2 RETURNING plant_id, code`,
         [p.le, p.businessPlace, p.number, p.name, p.function ?? null, addr ?? null, p.contactName, p.contactPhone])).rows[0];
       if (!row) throw new NotFoundException({ code: 'ERP-ORG-031', message: `GSTIN ${p.businessPlace} of ${p.le} not found` });
+      await this.saveDepartments(c, row.plant_id, p.departments);
       const profitCentre = await this.adoptPc(c, row.plant_id, p.segment, p.productGroup);
       return { code: row.code, profitCentre };
     });
@@ -330,7 +342,7 @@ export class OrgAdminController {
 
   @Put('plants/:code')
   changePlant(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
-    const p = PlantIn.pick({ name: true, function: true, address: true, contactName: true, contactPhone: true, segment: true, productGroup: true }).parse(body);
+    const p = PlantIn.pick({ name: true, function: true, address: true, contactName: true, contactPhone: true, segment: true, productGroup: true, departments: true }).parse(body);
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
       const cur = (await c.query(`SELECT plant_id, address_id FROM plant WHERE code = $1`, [code])).rows[0];
@@ -339,6 +351,7 @@ export class OrgAdminController {
       await c.query(`UPDATE plant SET name = $2, function = $3, contact_name = $4, contact_phone = $5,
                             address_id = CASE WHEN $6::boolean THEN $7::uuid ELSE address_id END WHERE plant_id = $1`,
         [cur.plant_id, p.name, p.function ?? null, p.contactName, p.contactPhone, addr !== undefined, addr ?? null]);
+      await this.saveDepartments(c, cur.plant_id, p.departments);
       const profitCentre = await this.adoptPc(c, cur.plant_id, p.segment, p.productGroup);
       return { code, profitCentre, saved: true };
     });
@@ -433,20 +446,20 @@ export class OrgAdminController {
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
       return (await c.query(
-        `INSERT INTO cost_centre (tenant_id, le_id, pc_id, code, name)
-         SELECT current_tenant(), pl.le_id, pc.pc_id, pc.code || $2 || $3, $4
+        `INSERT INTO cost_centre (tenant_id, le_id, pc_id, code, name, description)
+         SELECT current_tenant(), pl.le_id, pc.pc_id, pc.code || $2 || $3, $4, $5
            FROM profit_centre pc JOIN plant pl ON pl.plant_id = pc.plant_id WHERE pc.code = $1 RETURNING code`,
-        [cc.profitCentre, cc.department, cc.num, cc.name])).rows[0]
+        [cc.profitCentre, cc.department, cc.num, cc.name, cc.description?.trim() || null])).rows[0]
         ?? (() => { throw new NotFoundException({ code: 'ERP-ORG-031', message: `profit centre ${cc.profitCentre} not found` }); })();
     });
   }
 
   @Put('cost-centres/:code')
   changeCc(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body() body: unknown) {
-    const b = z.object({ name: z.string().min(2).max(80) }).parse(body);
+    const b = z.object({ name: z.string().min(2).max(80), description: z.string().max(400).optional().nullable() }).parse(body);
     return this.db.withContext(ctx, async (c) => {
       await requireMaster(c);
-      const r = await c.query(`UPDATE cost_centre SET name = $2 WHERE code = $1`, [code, b.name]);
+      const r = await c.query(`UPDATE cost_centre SET name = $2, description = $3 WHERE code = $1`, [code, b.name, b.description?.trim() || null]);
       if (!r.rowCount) throw new NotFoundException({ code: 'ERP-ORG-031', message: `cost centre ${code} not found` });
       return { code, saved: true };
     });

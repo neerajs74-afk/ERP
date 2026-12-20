@@ -64,7 +64,7 @@ INSERT INTO profit_centre (pc_id, tenant_id, segment_id, product_segment_id, pla
 INSERT INTO cost_centre (cc_id, tenant_id, le_id, pc_id, code, name) VALUES
  ('f0000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','b0000000-0000-0000-0000-000000000001','e0000000-0000-0000-0000-000000000003','03XZACA01','Admin office'),
  ('f0000000-0000-0000-0000-000000000002','a0000000-0000-0000-0000-000000000001','b0000000-0000-0000-0000-000000000001','e0000000-0000-0000-0000-000000000001','01XZPEB01','Kolhu lines'),
- ('f0000000-0000-0000-0000-000000000003','a0000000-0000-0000-0000-000000000001','b0000000-0000-0000-0000-000000000002','e0000000-0000-0000-0000-000000000002','01UVTAB01','Trade desk'),
+ ('f0000000-0000-0000-0000-000000000003','a0000000-0000-0000-0000-000000000001','b0000000-0000-0000-0000-000000000002','e0000000-0000-0000-0000-000000000002','01UVTAB03','Trade desk'),
  ('f0000000-0000-0000-0000-000000000004','a0000000-0000-0000-0000-000000000001','b0000000-0000-0000-0000-000000000002','e0000000-0000-0000-0000-000000000004','02UVACA01','Admin office');
 
 -- Chart of accounts (group-wide) and LE extensions
@@ -165,24 +165,45 @@ SELECT m.tenant_id, m.material_id, 'c1000000-0000-0000-0000-000000000001', 'V',
        CASE m.material_type WHEN 'ZROH' THEN 'F' ELSE 'E' END
   FROM material m;
 
--- Cost centre catalogue (invented examples): one list of standard cost centres per department, each limited to the
--- segments it suits (NULL = every segment). "Create from catalogue" copies the fitting ones to a profit centre as
--- <profit centre><department letter><number>, e.g. B02 on 01XZPE -> 01XZPEB02.
-INSERT INTO cc_template (tenant_id, letter, num, name, unit_segments) VALUES
- ('a0000000-0000-0000-0000-000000000001','A','01','General administration', NULL),
- ('a0000000-0000-0000-0000-000000000001','A','02','Security and housekeeping', ARRAY['P','K']),
- ('a0000000-0000-0000-0000-000000000001','B','01','Production lines', ARRAY['P']),
- ('a0000000-0000-0000-0000-000000000001','B','02','Quality control laboratory', ARRAY['P','K']),
- ('a0000000-0000-0000-0000-000000000001','B','03','Trade desk', ARRAY['T']),
- ('a0000000-0000-0000-0000-000000000001','B','04','Plant maintenance', ARRAY['P','K']),
- ('a0000000-0000-0000-0000-000000000001','D','01','Accounts', ARRAY['A']),
- ('a0000000-0000-0000-0000-000000000001','D','02','Taxation and compliance', ARRAY['A']),
- ('a0000000-0000-0000-0000-000000000001','E','01','Human resources and payroll', ARRAY['A']),
- ('a0000000-0000-0000-0000-000000000001','F','01','Information technology', ARRAY['A']),
- ('a0000000-0000-0000-0000-000000000001','G','01','Legal and secretarial', ARRAY['A']),
- ('a0000000-0000-0000-0000-000000000001','H','01','Inward logistics and weighbridge', ARRAY['P','K','T']),
- ('a0000000-0000-0000-0000-000000000001','H','02','Stores', ARRAY['P','K']),
- ('a0000000-0000-0000-0000-000000000001','I','01','Management office', ARRAY['A']),
- ('a0000000-0000-0000-0000-000000000001','J','01','Marketing and brand', ARRAY['A','K']),
- ('a0000000-0000-0000-0000-000000000001','K','01','Filling and packing lines', ARRAY['K']),
- ('a0000000-0000-0000-0000-000000000001','O','01','Sales office', ARRAY['T','K']);
+-- Cost centre catalogue (invented examples). A cost centre code reads nn cc s p d xx:
+--   nn plant number, cc LE short code, s segment, p product group, d department letter, xx number;
+--   the template (d + xx) carries the definition. Templates name the plant functions they suit (NULL = all).
+-- "Suggested cost centres" for a plant = templates for its function and its departments.
+INSERT INTO cc_template (tenant_id, letter, num, name, description, plant_functions) VALUES
+ ('a0000000-0000-0000-0000-000000000001','A','01','General administration','Office running costs of the site: stationery, utilities of the office block, local admin staff.',NULL),
+ ('a0000000-0000-0000-0000-000000000001','A','02','Security and housekeeping','Watch and ward, gate staff, cleaning and upkeep of plant premises.',ARRAY['COF','ROF','PPL','PKG','CNF']),
+ ('a0000000-0000-0000-0000-000000000001','B','01','Production lines','Direct running of crushing, expelling and refining lines: line staff, power and consumables used on the lines.',ARRAY['COF','ROF','PPL']),
+ ('a0000000-0000-0000-0000-000000000001','B','02','Quality control laboratory','Testing of seed, oil, cake and packed goods: lab staff, chemicals, instrument upkeep.',ARRAY['COF','ROF','PPL','PKG']),
+ ('a0000000-0000-0000-0000-000000000001','B','03','Trade desk','Buying and selling of commodities: traders, brokerage handling, market information.',ARRAY['TRD']),
+ ('a0000000-0000-0000-0000-000000000001','B','04','Plant maintenance','Mechanical and electrical upkeep of plant and machinery: maintenance staff, spares, contracts.',ARRAY['COF','ROF','PPL','PKG']),
+ ('a0000000-0000-0000-0000-000000000001','D','01','Accounts','Book-keeping, payments, receivables and closing of the entity''s books.',ARRAY['HOF','TRD']),
+ ('a0000000-0000-0000-0000-000000000001','D','02','Taxation and compliance','GST, TDS and income-tax work: returns, assessments, advisers.',ARRAY['HOF','ISD']),
+ ('a0000000-0000-0000-0000-000000000001','D','03','Input service distribution','Receipt and distribution of common input services to GSTINs of the entity.',ARRAY['ISD']),
+ ('a0000000-0000-0000-0000-000000000001','E','01','Human resources and payroll','Hiring, payroll, statutory labour compliance and staff welfare.',ARRAY['HOF']),
+ ('a0000000-0000-0000-0000-000000000001','F','01','Information technology','Systems, licences, network and IT support for the entity.',ARRAY['HOF']),
+ ('a0000000-0000-0000-0000-000000000001','G','01','Legal and secretarial','Company secretarial work, contracts, litigation and licences.',ARRAY['HOF']),
+ ('a0000000-0000-0000-0000-000000000001','H','01','Inward logistics and weighbridge','Gate entry, weighbridge, unloading and inward freight handling.',ARRAY['COF','ROF','PPL','PKG','CNF','TRD']),
+ ('a0000000-0000-0000-0000-000000000001','H','02','Stores','Receiving, storing and issuing of materials, spares and packing material.',ARRAY['COF','ROF','PPL','PKG','CNF']),
+ ('a0000000-0000-0000-0000-000000000001','H','03','Warehouse and dispatch','Storage of finished goods and dispatch to customers and depots.',ARRAY['CNF','PKG']),
+ ('a0000000-0000-0000-0000-000000000001','I','01','Management office','Directors'' and senior management office costs.',ARRAY['HOF']),
+ ('a0000000-0000-0000-0000-000000000001','J','01','Marketing and brand','Brand building, advertising, trade promotions.',ARRAY['HOF']),
+ ('a0000000-0000-0000-0000-000000000001','K','01','Filling and packing lines','Filling oil into pouches, jars, tins and bulk packs: line staff and packing consumables.',ARRAY['PKG','ROF']),
+ ('a0000000-0000-0000-0000-000000000001','O','01','Sales office','Sales team, distributor management and order booking.',ARRAY['TRD','CNF','HOF']);
+
+-- Departments each plant has (suggestions come only from these)
+INSERT INTO plant_department (tenant_id, plant_id, letter)
+SELECT 'a0000000-0000-0000-0000-000000000001', p.plant_id, x FROM plant p, unnest(CASE p.code
+    WHEN '01XZ' THEN ARRAY['A','B','H']          -- crushing plant
+    WHEN '02XZ' THEN ARRAY['A','B','H','K']      -- packaging plant
+    WHEN '03XZ' THEN ARRAY['A','D','E','F','G','I','J']  -- head office
+    WHEN '01UV' THEN ARRAY['A','B','D','H','O']  -- trading desk
+    WHEN '02UV' THEN ARRAY['A','D','E','O']      -- head office
+  END) x;
+
+-- Definitions of the existing cost centres
+UPDATE cost_centre SET description = CASE code
+    WHEN '03XZACA01' THEN 'Office running costs of the XYZ head office.'
+    WHEN '01XZPEB01' THEN 'Kolhu (traditional expeller) lines at the Mathura crushing plant: line staff, power, consumables.'
+    WHEN '01UVTAB03' THEN 'Agri commodity trading desk at Rajkot: traders and market information.'
+    WHEN '02UVACA01' THEN 'Office running costs of the UVW office.' END
+ WHERE tenant_id = 'a0000000-0000-0000-0000-000000000001';

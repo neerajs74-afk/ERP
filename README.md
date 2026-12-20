@@ -32,6 +32,7 @@ psql -d erp -f db/migrations/0006_structured_periods_material_group.sql
 psql -d erp -f db/migrations/0007_material_master.sql
 psql -d erp -f db/migrations/0008_org_master_details.sql
 psql -d erp -f db/migrations/0009_pin_state_check.sql
+psql -d erp -f db/migrations/0010_cost_centre_definitions.sql
 psql -d erp -f db/seed/0001_synthetic_abg.sql
 cd api && npm install
 DATABASE_URL=postgres://erp_app@localhost/erp AUTH_MODE=dev npm run dev   # or AUTH_MODE=session MFA_KEY=... COOKIE_SECURE=false
@@ -116,7 +117,11 @@ Add, edit, activate / deactivate and delete for every organisation object:
 - **Plant**: code (two digits + LE short code), function (incl. HOF head office), address in its GSTIN's state, contact.
 - **Segments** (types of business) and **product groups** (product lines), each with a written definition.
 - **Profit centre** = the segment + product group a plant adopts; **one per plant**; code = plant + segment + product group.
-- **Cost centre** = profit centre + department + two digits; catalogue templates and generator as before.
+- **Cost centre** code reads `nn cc s p d xx`: plant number, LE short code, segment, product group, department letter,
+  number. Each cost centre and each catalogue template carries a written definition.
+- **Plant departments**: each plant states the departments it has (pre-filled from its function).
+- **Suggested cost centres**: catalogue templates name the plant functions they suit; a plant is offered the templates
+  for its function, its profit centre's segment and its departments, and you tick which to create.
 
 Inactive objects take no new postings or dependants. Delete works only while nothing uses the object; otherwise the
 screen says what uses it and offers deactivation.

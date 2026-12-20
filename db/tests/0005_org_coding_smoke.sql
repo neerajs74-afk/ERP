@@ -90,6 +90,10 @@ INSERT INTO cc_template (tenant_id, letter, num, name, unit_segments) VALUES
  (current_tenant(), 'A', '02', 'Security', NULL),
  (current_tenant(), 'D', '01', 'Accounts', NULL),
  (current_tenant(), 'K', '01', 'Packing line', ARRAY['K']);
+SELECT pg_temp.check('No departments at the plant: nothing suggested',
+  (SELECT count(*) FROM cc_suggestions('e9000000-0000-0000-0000-000000000001')) = 0, 'plant departments empty');
+INSERT INTO plant_department (tenant_id, plant_id, letter)
+SELECT current_tenant(), plant_id, x FROM plant, unnest(ARRAY['A','D','K']) x WHERE code IN ('01XY', '02XY');
 SELECT pg_temp.check('Generator makes missing catalogue CCs for the unit segment',
   generate_cost_centres('e9000000-0000-0000-0000-000000000001') = 2,
   '2 made');
