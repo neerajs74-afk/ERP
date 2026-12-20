@@ -218,3 +218,8 @@ button.link { background: none; border: 0; color: var(--accent, #2f6fde); cursor
 .pane-detail .head-form { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); align-items: end; }
 .mg-form .head-form { grid-template-columns: 160px 1fr auto; align-items: end; }
 .series-form .head-form, form.card.head-form { align-items: end; }
+
+/* screen description and dev user switcher */
+.screen-desc { margin: 0 0 14px; padding: 8px 12px; border-left: 3px solid var(--accent, #2f6fde); background: #f3f6fc; color: #3b4556; font-size: 13px; line-height: 1.45; border-radius: 0 6px 6px 0; }
+.dev-switch { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #8a5a00; }
+.dev-switch select { border: 1px solid #e8c77a; background: #fff8e6; border-radius: 6px; padding: 5px 8px; font-size: 13px; max-width: 280px; }

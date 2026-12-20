@@ -5,6 +5,7 @@ import { Inbox, JournalEntry, JournalList, JournalView } from './journals'
 import { BpLedger, Periods, TrialBalance } from './reports'
 import { GstSeries, MaterialGroups, Migration, OrgStructure } from './setup'
 import { MaterialTypes, Materials } from './materials'
+import { screenInfo } from './screenInfo'
 import './styles.css'
 
 // SAP continuity (BRD §2.8.2): T-codes typed in global search open the matching screen.
@@ -82,6 +83,23 @@ function SignIn({ onSignIn }) {
   )
 }
 
+// Dev sign-in only: switch the signed-in test user without signing out, staying on the same screen.
+function DevUserSwitch({ session, onSwitch }) {
+  const [users, setUsers] = useState([])
+  useEffect(() => {
+    api(`/dev/users?tenant=${session.tenantId}`, { session: {} }).then(setUsers).catch(() => setUsers([]))
+  }, [session.tenantId])
+  if (!users.length) return null
+  return (
+    <label className="dev-switch" title="Dev sign-in: switch test user to review the same screen with another role">
+      <span>Signed in as</span>
+      <select value={session.userId} onChange={(e) => onSwitch(e.target.value)} aria-label="Switch test user">
+        {users.map((u) => <option key={u.user_id} value={u.user_id}>{u.display_name} · {u.roles?.replaceAll('_', ' ')}</option>)}
+      </select>
+    </label>
+  )
+}
+
 function TcodeSearch() {
   const [q, setQ] = useState('')
   const [msg, setMsg] = useState(null)
@@ -135,6 +153,7 @@ export default function App() {
   useEffect(() => { if (le) saveSession({ ...(loadSession() || {}), le }) }, [le])
 
   const devSignIn = (s) => { saveSession(s); setSession(s); window.location.hash = '/journals' }
+  const switchUser = (userId) => { const s = { ...(loadSession() || session), userId }; saveSession(s); setSession(s) }
   const signOut = async () => {
     if (mode === 'session') await api('/auth/logout', { method: 'POST' }).catch(() => undefined)
     saveSession(null); setSession(null); setMe(null); setStage('login')
@@ -206,6 +225,7 @@ export default function App() {
                 {me.roles.map((r) => <option key={r.le_code} value={r.le_code}>{r.le_code} · {r.le_name}</option>)}
               </select>
             </label>
+            {mode === 'dev' && session && <DevUserSwitch session={session} onSwitch={switchUser} />}
             <div className="who">
               <strong>{me.display_name}</strong>
               <span>{rolesHere.map((r) => r.replaceAll('_', ' ')).join(', ') || 'no role in this LE'}</span>
@@ -213,7 +233,10 @@ export default function App() {
             <button className="btn ghost" onClick={signOut}>Sign out</button>
           </div>
         </header>
-        <main className="content" key={le}>{page}</main>
+        <main className="content" key={`${le}|${me.user_id}`}>
+          <p className="screen-desc" role="note">{screenInfo(path, query)}</p>
+          {page}
+        </main>
       </div>
     </div>
   )
