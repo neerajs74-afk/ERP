@@ -59,3 +59,34 @@ function Invoke-Psql($bin, [string[]]$psqlArgs) {
   & (Join-Path $bin 'psql.exe') -h localhost -p $PgPort -U postgres -v ON_ERROR_STOP=1 -q @psqlArgs
   if ($LASTEXITCODE -ne 0) { Fail "psql failed: $($psqlArgs -join ' ')" }
 }
+
+# Stop a running local ERP (API and web app): whatever listens on their ports, and the console windows by title.
+function Stop-ErpApps {
+  foreach ($port in @($ApiPort, 5173)) {
+    Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique |
+      ForEach-Object { & taskkill.exe /PID $_ /T /F *> $null }
+  }
+  Get-Process cmd -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'ERP API*' -or $_.MainWindowTitle -like 'ERP web*' } |
+    ForEach-Object { & taskkill.exe /PID $_.Id /T /F *> $null }
+  Start-Sleep -Seconds 1
+}
+
+# Install an app part's packages when they are missing or package-lock.json changed since the last install.
+function Install-Packages($part, [switch]$Force) {
+  $dir = Join-Path $RepoRoot $part
+  $lock = Join-Path $dir 'package-lock.json'
+  $stampFile = Join-Path $LocalRoot "npm-$part.txt"
+  $hash = (Get-FileHash $lock -Algorithm SHA256).Hash
+  $bin = if ($part -eq 'api') { 'ts-node.cmd' } else { 'vite.cmd' }
+  $complete = Test-Path (Join-Path $dir "node_modules\.bin\$bin")
+  if (-not $Force -and $complete -and (Test-Path $stampFile) -and ((Get-Content $stampFile -Raw).Trim() -eq $hash)) {
+    Write-Ok "$part packages up to date"; return
+  }
+  Write-Step "Installing $part packages (first time takes a few minutes)"
+  Push-Location $dir
+  try {
+    npm ci --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { Fail "Installing $part packages failed. Close any ERP windows and run setup again." }
+  } finally { Pop-Location }
+  Set-Content -Path $stampFile -Value $hash
+}

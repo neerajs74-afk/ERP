@@ -118,11 +118,9 @@ if ($exists -eq '1') {
 }
 
 # ---------------------------------------------------------------- 4. app packages
-foreach ($part in @('api', 'frontend')) {
-  Write-Step "Installing $part packages (first time takes a few minutes)"
-  Push-Location (Join-Path $RepoRoot $part)
-  try { npm ci --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { Fail "npm ci failed in $part" } } finally { Pop-Location }
-}
+Write-Step 'Checking app packages'
+Stop-ErpApps          # a running ERP locks files that the package install must replace
+foreach ($part in @('api', 'frontend')) { Install-Packages $part -Force:$Reset }
 
 Write-Host ''
 Stop-Transcript | Out-Null
