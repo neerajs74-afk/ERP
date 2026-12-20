@@ -22,7 +22,12 @@ for ($i = 0; $i -lt 60; $i++) {
   try { Invoke-WebRequest -Uri "http://localhost:$ApiPort/api/v1/auth/mode" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop | Out-Null; $ready = $true; break } catch { Start-Sleep -Seconds 1 }
 }
 if (-not $ready) { Fail 'The API did not answer within a minute; look at the "ERP API" window for the error.' }
-Start-Sleep -Seconds 2
+Write-Host '    waiting for the web app...'
+$ready = $false
+for ($i = 0; $i -lt 90; $i++) {
+  try { Invoke-WebRequest -Uri 'http://localhost:5173' -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop | Out-Null; $ready = $true; break } catch { Start-Sleep -Seconds 1 }
+}
+if (-not $ready) { Fail 'The web app did not answer within 90 seconds; look at the "ERP web" window for the error.' }
 Start-Process 'http://localhost:5173'
 Write-Host ''
 Write-Host 'ERP is running at http://localhost:5173  (dev sign-in: pick a test user)' -ForegroundColor Green
