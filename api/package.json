@@ -7,7 +7,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js",
     "dev": "ts-node src/main.ts",
-    "test": "jest --runInBand"
+    "test": "jest --runInBand",
+    "dev:watch": "node --watch --watch-path=src -r ts-node/register src/main.ts"
   },
   "jest": {
     "preset": "ts-jest",

@@ -12,7 +12,7 @@ Start-Pg $bin
 Write-Step 'Starting the API and the web app (two new windows)'
 $apiDir = Join-Path $RepoRoot 'api'
 $webDir = Join-Path $RepoRoot 'frontend'
-$apiCmd = "title ERP API & set DATABASE_URL=postgres://erp_app@localhost:$PgPort/$DbName& set AUTH_MODE=dev& set MAIL_PROVIDER=log& set PORT=$ApiPort& set NODE_ENV=development& set APP_BASE_URL=http://localhost:5173& npm run dev"
+$apiCmd = "title ERP API & set DATABASE_URL=postgres://erp_app@localhost:$PgPort/$DbName& set AUTH_MODE=dev& set MAIL_PROVIDER=log& set PORT=$ApiPort& set NODE_ENV=development& set APP_BASE_URL=http://localhost:5173& npm run dev:watch"
 Start-Process -FilePath 'cmd.exe' -ArgumentList '/k', $apiCmd -WorkingDirectory $apiDir
 Start-Process -FilePath 'cmd.exe' -ArgumentList '/k', 'title ERP web & npm run dev -- --port 5173 --strictPort' -WorkingDirectory $webDir
 
