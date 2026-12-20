@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { types } from 'pg';
 import { Db } from './db';
+import { assertAuthModeSafe } from './devguard';
 import { mailerFromEnv } from './mail';
 import { AdminController } from './admin.controller';
 import { MigrationController } from './migration.controller';
@@ -36,6 +37,7 @@ class HealthController {
 export class AppModule {}
 
 export async function createApp(): Promise<INestApplication> {
+  assertAuthModeSafe();
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn'], bodyParser: false });
   // evidence files arrive base64-encoded in JSON (10 MB file ≈ 13.4 MB encoded)
   app.useBodyParser('json', { limit: '15mb' });

@@ -175,8 +175,7 @@ export class AdminUsersController {
       await this.mailer.send(setupLinkMail({
         to: info.email, name: info.display_name, tenantName: info.tenant_name, url, purpose, hours, issuedBy: info.issued_by,
       }));
-      await c.query(`SELECT write_audit(current_tenant(), 'auth', $1, 'setup_link_emailed', NULL, jsonb_build_object('provider', $2::text, 'purpose', $3::text))`,
-        [id, this.mailer.name, purpose]);
+      await c.query('SELECT record_setup_link_emailed($1, $2, $3)', [id, this.mailer.name, purpose]);
       return { purpose, sent: true, to: info.email, expiresInHours: hours };
     });
   }

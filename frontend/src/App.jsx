@@ -85,6 +85,9 @@ function SignIn({ onSignIn }) {
 }
 
 // Dev sign-in only: switch the signed-in test user without signing out, staying on the same screen.
+// Production builds (npm run build:prod) leave the developer user switcher out entirely.
+const DEV_TOOLS = import.meta.env.VITE_DEV_TOOLS !== 'off'
+
 function DevUserSwitch({ session, onSwitch }) {
   const [users, setUsers] = useState([])
   useEffect(() => {
@@ -226,7 +229,7 @@ export default function App() {
                 {me.roles.map((r) => <option key={r.le_code} value={r.le_code}>{r.le_code} · {r.le_name}</option>)}
               </select>
             </label>
-            {mode === 'dev' && session && <DevUserSwitch session={session} onSwitch={switchUser} />}
+            {DEV_TOOLS && mode === 'dev' && session && <DevUserSwitch session={session} onSwitch={switchUser} />}
             <div className="who">
               <strong>{me.display_name}</strong>
               <span>{rolesHere.map((r) => r.replaceAll('_', ' ')).join(', ') || 'no role in this LE'}</span>

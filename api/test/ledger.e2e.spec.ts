@@ -2,6 +2,7 @@ import { execSync } from 'child_process';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import path from 'path';
+import { dbFiles } from './dbfiles';
 
 // Test database: built fresh from the migration + synthetic seed.
 const PGHOST = process.env.PGHOST ?? '/tmp/pgt';
@@ -28,18 +29,7 @@ const line = (accountCode: string, dc: 'D' | 'C', amount: number, extra: Record<
 
 beforeAll(async () => {
   psql(`-c "DROP DATABASE IF EXISTS ${DB}" -c "CREATE DATABASE ${DB}"`);
-  psql(`-d ${DB} -f ${root}/db/migrations/0001_ledger_core.sql`);
-  psql(`-d ${DB} -f ${root}/db/migrations/0002_auth.sql`);
-  psql(`-d ${DB} -f ${root}/db/migrations/0003_permissions_numbering_evidence.sql`);
-  psql(`-d ${DB} -f ${root}/db/migrations/0004_gst_series_ob_acceptance.sql`);
-  psql(`-d ${DB} -f ${root}/db/migrations/0005_org_coding_segments_cc_templates.sql`);
-  psql(`-d ${DB} -f ${root}/db/migrations/0006_structured_periods_material_group.sql`);
-  psql(`-d ${DB} -f ${root}/db/migrations/0007_material_master.sql`);
-  psql(`-d ${DB} -f ${root}/db/migrations/0008_org_master_details.sql`);
-  psql(`-d ${DB} -f ${root}/db/migrations/0009_pin_state_check.sql`);
-  psql(`-d ${DB} -f ${root}/db/migrations/0010_cost_centre_definitions.sql`);
-  psql(`-d ${DB} -f ${root}/db/migrations/0011_group_departments.sql`);
-  psql(`-d ${DB} -f ${root}/db/seed/0001_synthetic_abg.sql`);
+  for (const f of dbFiles(root)) psql(`-d ${DB} -f ${root}/db/${f}`);
   process.env.DATABASE_URL = `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`;
   process.env.AUTH_MODE = 'dev';
   const { createApp } = await import('../src/app');

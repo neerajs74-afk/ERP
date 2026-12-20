@@ -3,6 +3,7 @@ import path from 'path';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { BrevoMailer, LogMailer, mailerFromEnv, setupLinkMail } from '../src/mail';
+import { dbFiles } from './dbfiles';
 
 describe('Brevo mailer', () => {
   const msg = setupLinkMail({ to: 'asha@abg.test', name: 'Asha <Maker>', tenantName: 'AB Group', url: 'https://erp.example/#/setup?token=abc',
@@ -58,7 +59,7 @@ describe('Setup links by email', () => {
 
   beforeAll(async () => {
     psql(`-c "DROP DATABASE IF EXISTS ${DB} WITH (FORCE)" -c "CREATE DATABASE ${DB}"`);
-    for (const f of ['migrations/0001_ledger_core.sql', 'migrations/0002_auth.sql', 'migrations/0003_permissions_numbering_evidence.sql', 'migrations/0004_gst_series_ob_acceptance.sql', 'migrations/0005_org_coding_segments_cc_templates.sql', 'migrations/0006_structured_periods_material_group.sql', 'migrations/0007_material_master.sql', 'migrations/0008_org_master_details.sql', 'migrations/0009_pin_state_check.sql', 'migrations/0010_cost_centre_definitions.sql', 'migrations/0011_group_departments.sql', 'seed/0001_synthetic_abg.sql']) psql(`-d ${DB} -f ${root}/db/${f}`);
+    for (const f of dbFiles(root)) psql(`-d ${DB} -f ${root}/db/${f}`);
     Object.assign(process.env, {
       DATABASE_URL: `postgres://erp_app@/${DB}?host=${PGHOST}&port=${PGPORT}`,
       AUTH_MODE: 'dev', MAIL_PROVIDER: 'log', APP_BASE_URL: 'https://erp.example/',
